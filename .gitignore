@@ -1,0 +1,7 @@
+.env
+.streamlit/secrets.toml
+cases/
+cases_test/
+__pycache__/
+.pytest_cache/
+*.json.tmp

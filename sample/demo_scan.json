@@ -1,0 +1,243 @@
+{
+  "original": {
+    "id": "orig0000001",
+    "title": "Why Mumbai locals run 3 minutes apart | Explained",
+    "channel_id": "UC_city_decoded_000000",
+    "channel": "City Decoded",
+    "published_at": "2026-10-14T06:00:00Z",
+    "description": "Why do Mumbai local trains run three minutes apart? We explain automatic block signalling on the Western line.",
+    "tags": [
+      "mumbai local",
+      "western railway",
+      "signalling",
+      "explained"
+    ],
+    "duration_s": 702,
+    "views": 96000,
+    "thumbnail": "sample/thumbs/orig0000001.png",
+    "subscribers": null,
+    "language": ""
+  },
+  "transcript_source": "youtube-auto",
+  "first_platform": "Instagram",
+  "first_date": "2026-10-10",
+  "stats": {
+    "queries": [
+      "why mumbai locals run 3 minutes apart explained",
+      "automatic block sections Western line",
+      "Churchgate every three minutes train",
+      "मुंबई लोकल हर 3 मिनट"
+    ],
+    "candidates_found": 6,
+    "after_filter": 5,
+    "transcripts_found": 5,
+    "judged": 5,
+    "quota_units": 403,
+    "ai_usage": {
+      "input_tokens": 3000,
+      "output_tokens": 600
+    }
+  },
+  "created_at": "2026-12-04T08:03:47+00:00",
+  "matches": [
+    {
+      "video": {
+        "id": "copyfull001",
+        "title": "Why Mumbai Local Trains Run 3 Minutes Apart?? 🤯 #mumbai",
+        "channel_id": "UC_viral_facts",
+        "channel": "Viral Facts Hub",
+        "published_at": "2026-10-12T06:00:00Z",
+        "description": "Why do Mumbai local trains run three minutes apart? We explain automatic block signalling on the Western line.",
+        "tags": [
+          "mumbai local",
+          "western railway",
+          "signalling",
+          "explained"
+        ],
+        "duration_s": 700,
+        "views": 1800000,
+        "thumbnail": "sample/thumbs/copyfull001.png",
+        "subscribers": 412000,
+        "language": ""
+      },
+      "found_via": [
+        "title",
+        "spoken phrase",
+        "spoken phrase"
+      ],
+      "metadata": 92,
+      "thumbnail": 99,
+      "transcript": 100,
+      "transcript_ai": 98,
+      "share_of_candidate": 100,
+      "share_of_original": 100,
+      "overlaps": [
+        {
+          "orig_start": 0.0,
+          "orig_end": 109.0,
+          "cand_start": 1.0,
+          "cand_end": 110.0,
+          "shingles": 208
+        }
+      ],
+      "copy_type": "full_reupload",
+      "explanation": "The whole video reuploaded with a new title and a mirrored thumbnail.",
+      "combined": 98,
+      "band": "strong",
+      "days_vs_youtube": -2,
+      "days_vs_first": 2
+    },
+    {
+      "video": {
+        "id": "shortclip01",
+        "title": "Mumbai trains are INSANE #shorts",
+        "channel_id": "UC_clips",
+        "channel": "daily.clips.in",
+        "published_at": "2026-10-16T06:00:00Z",
+        "description": "#shorts #mumbai",
+        "tags": [],
+        "duration_s": 58,
+        "views": 3400000,
+        "thumbnail": "sample/thumbs/shortclip01.png",
+        "subscribers": 1200000,
+        "language": ""
+      },
+      "found_via": [
+        "spoken phrase",
+        "spoken phrase"
+      ],
+      "metadata": 35,
+      "thumbnail": 20,
+      "transcript": 100,
+      "transcript_ai": 100,
+      "share_of_candidate": 100,
+      "share_of_original": 34,
+      "overlaps": [
+        {
+          "orig_start": 24.0,
+          "orig_end": 61.0,
+          "cand_start": 0.0,
+          "cand_end": 37.0,
+          "shingles": 70
+        }
+      ],
+      "copy_type": "clip",
+      "explanation": "About 40 seconds of your signalling explanation cut into a Short.",
+      "combined": 85,
+      "band": "strong",
+      "days_vs_youtube": 2,
+      "days_vs_first": 6
+    },
+    {
+      "video": {
+        "id": "hindidub001",
+        "title": "मुंबई लोकल हर 3 मिनट में क्यों चलती है? | पूरी जानकारी",
+        "channel_id": "UC_gyan",
+        "channel": "Gyan Ki Baatein",
+        "published_at": "2026-10-20T06:00:00Z",
+        "description": "मुंबई लोकल ट्रेन का सिग्नल सिस्टम",
+        "tags": [],
+        "duration_s": 711,
+        "views": 240000,
+        "thumbnail": "sample/thumbs/hindidub001.png",
+        "subscribers": 88000,
+        "language": ""
+      },
+      "found_via": [
+        "Hindi title translation"
+      ],
+      "metadata": 36,
+      "thumbnail": 99,
+      "transcript": 0,
+      "transcript_ai": 84,
+      "share_of_candidate": 0,
+      "share_of_original": 0,
+      "overlaps": [],
+      "copy_type": "translated_or_dubbed",
+      "explanation": "Your script translated into Hindi line by line, over a recoloured copy of your thumbnail.",
+      "combined": 84,
+      "band": "strong",
+      "days_vs_youtube": 6,
+      "days_vs_first": 10
+    },
+    {
+      "video": {
+        "id": "compil00001",
+        "title": "Indian Railways Facts Compilation Part 7",
+        "channel_id": "UC_railnerd",
+        "channel": "Rail Nerd TV",
+        "published_at": "2026-11-02T06:00:00Z",
+        "description": "All the best railway facts in one video",
+        "tags": [],
+        "duration_s": 1450,
+        "views": 91000,
+        "thumbnail": "sample/thumbs/compil00001.png",
+        "subscribers": 56000,
+        "language": ""
+      },
+      "found_via": [
+        "spoken phrase",
+        "spoken phrase"
+      ],
+      "metadata": 26,
+      "thumbnail": 26,
+      "transcript": 57,
+      "transcript_ai": 55,
+      "share_of_candidate": 57,
+      "share_of_original": 52,
+      "overlaps": [
+        {
+          "orig_start": 32.0,
+          "orig_end": 85.0,
+          "cand_start": 27.0,
+          "cand_end": 86.0,
+          "shingles": 109
+        }
+      ],
+      "copy_type": "compilation",
+      "explanation": "Your section on block signals and Kavach sits inside a longer compilation.",
+      "combined": 48,
+      "band": "possible",
+      "days_vs_youtube": 19,
+      "days_vs_first": 23
+    },
+    {
+      "video": {
+        "id": "sametopic01",
+        "title": "How Mumbai local train signalling works",
+        "channel_id": "UC_eng",
+        "channel": "Engineering Simplified",
+        "published_at": "2026-09-03T06:00:00Z",
+        "description": "Railway signalling history and how metros keep trains apart",
+        "tags": [
+          "signalling",
+          "railways"
+        ],
+        "duration_s": 845,
+        "views": 510000,
+        "thumbnail": "sample/thumbs/sametopic01.png",
+        "subscribers": 640000,
+        "language": ""
+      },
+      "found_via": [
+        "title",
+        "spoken phrase",
+        "spoken phrase"
+      ],
+      "metadata": 40,
+      "thumbnail": 12,
+      "transcript": 0,
+      "transcript_ai": 5,
+      "share_of_candidate": 0,
+      "share_of_original": 0,
+      "overlaps": [],
+      "copy_type": "same_topic_not_copy",
+      "explanation": "A different video on the same topic with its own script.",
+      "combined": 14,
+      "band": "weak",
+      "days_vs_youtube": -41,
+      "days_vs_first": -37
+    }
+  ],
+  "demo": true
+}
