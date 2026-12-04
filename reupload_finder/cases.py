@@ -55,7 +55,7 @@ def summary(case_id: str, result: ScanResult, confirmed: list[str], contact: Con
         lines.append(f"{i}. [{COPY_LABEL.get(m.copy_type, 'Match')}] {v['title']} — {v['channel']}")
         lines.append(f"   https://www.youtube.com/watch?v={v['id']}  uploaded {v['published_at'][:10]}, "
                      f"{v['views']:,} views — {m.combined}% match ({sig})")
-        for ov in m.overlaps[:2]:
+        for ov in m.overlaps[:3]:
             lines.append(f"   yours {fmt_time(ov['orig_start'])}–{fmt_time(ov['orig_end'])} = "
                          f"theirs {fmt_time(ov['cand_start'])}–{fmt_time(ov['cand_end'])}")
         if m.explanation:

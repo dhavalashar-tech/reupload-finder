@@ -36,13 +36,13 @@ def print_result(res: pipeline.ScanResult) -> None:
     for m in res.matches:
         v = m.video
         when = "" if m.days_vs_youtube is None else (f"{-m.days_vs_youtube}d BEFORE your YouTube upload"
-                                                     if m.days_vs_youtube < 0 else f"{m.days_vs_youtube}d after")
+                                                     if m.days_vs_youtube < 0 else f"{m.days_vs_youtube}d after your YouTube upload")
         print(f"{m.combined:3d}% {m.band.upper():8s} {COPY_LABEL.get(m.copy_type, ''):20s} {v['title'][:60]}")
         print(f"      {v['channel']} · https://www.youtube.com/watch?v={v['id']} · {when}")
         sig = [f"{k} {x}%" for k, x in (("transcript", m.transcript), ("ai-transcript", m.transcript_ai),
                                          ("thumbnail", m.thumbnail), ("details", m.metadata)) if x is not None]
         print("      " + ", ".join(sig))
-        for ov in m.overlaps[:2]:
+        for ov in m.overlaps[:3]:
             print(f"      yours {fmt_time(ov['orig_start'])}-{fmt_time(ov['orig_end'])} = "
                   f"theirs {fmt_time(ov['cand_start'])}-{fmt_time(ov['cand_end'])}")
         if m.explanation:
