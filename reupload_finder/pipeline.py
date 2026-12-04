@@ -198,7 +198,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
                 cand_text[m.id] = ct.text
                 tm = textsim.transcript_match(tr, ct)
                 m.transcript, m.share_of_candidate, m.share_of_original = tm.score, tm.share_of_candidate, tm.share_of_original
-                m.overlaps = [o.to_dict() for o in tm.overlaps[:5]]
+                m.overlaps = [o.to_dict() for o in sorted(tm.overlaps[:5], key=lambda o: o.orig_start)]  # 5 biggest, in time order
 
     # 4. AI judgement on the top few
     say(5, STEPS[5])

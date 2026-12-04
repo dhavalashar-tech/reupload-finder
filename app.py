@@ -69,12 +69,16 @@ def num(n) -> str:
     return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}K" if n >= 1e3 else str(n)
 
 
+def days(n: int) -> str:
+    return f"{n} day" if n == 1 else f"{n} days"
+
+
 def when_text(m: pipeline.Match, first_platform: str) -> str:
     d = m.days_vs_youtube
     if d is None:
         return ""
-    s = (f"**{-d} days before** your YouTube upload" if d < 0 else
-         "same day as your YouTube upload" if d == 0 else f"{d} days after your YouTube upload")
+    s = (f"**{days(-d)} before** your YouTube upload" if d < 0 else
+         "same day as your YouTube upload" if d == 0 else f"{days(d)} after your YouTube upload")
     if d < 0 and m.days_vs_first is not None:
         s += f" · {'after' if m.days_vs_first >= 0 else 'also before'} your {md(first_platform)} post"
     return s
@@ -103,16 +107,19 @@ def show_match(m: pipeline.Match, res: pipeline.ScanResult, demo: bool):
         t = m.transcript_ai if (m.transcript or 0) < (m.transcript_ai or 0) else m.transcript
         for name, val in (("Transcript", t), ("Thumbnail", m.thumbnail), ("Title and details", m.metadata)):
             if val is not None:
-                st.progress(max(0, min(100, val)) / 100, text=f"{name}: {val}%")
+                txt = f"{name}: different ({val}%)" if name == "Thumbnail" and val < 15 else f"{name}: {val}%"
+                st.progress(max(0, min(100, val)) / 100, text=txt)
             elif name == "Transcript":
                 st.caption("Transcript: not available for this video")
         if m.explanation:
             st.info(m.explanation)
-        for ov in m.overlaps[:3]:
+        if m.overlaps:
+            st.caption("Copied parts, in the order of your video:")
+        for ov in sorted(m.overlaps, key=lambda o: o["orig_start"]):
             st.caption(f"Your {fmt_time(ov['orig_start'])}–{fmt_time(ov['orig_end'])} ≈ their "
                        f"{fmt_time(ov['cand_start'])}–{fmt_time(ov['cand_end'])}")
         with st.expander("Watch and compare"):
-            start = int(m.overlaps[0]["cand_start"]) if m.overlaps else 0
+            start = int(min(o["cand_start"] for o in m.overlaps)) if m.overlaps else 0
             if demo:
                 st.caption("Demo video: nothing to play. In a real scan the matched video plays here, "
                            "starting at the copied part.")
