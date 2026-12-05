@@ -46,6 +46,18 @@ Optional: the `SMTP_*` + `CASE_EMAIL_TO` settings email each case to the Ping Sh
 
 **Upload dates are never used to filter or score.** They are shown next to each match ("2 days before your YouTube upload · after your Instagram post") so the owner can judge, since many creators publish on other platforms first.
 
+## When transcripts can't be fetched
+
+Candidate transcripts are read from public captions, which YouTube often blocks from cloud servers such as Streamlit Cloud. The tool now:
+
+- fetches transcripts for the **top 10** candidates only (`ScanOptions.transcript_top`), one second apart, caches them, and stops after two blocked requests in a row;
+- tells the owner why a transcript is missing: *blocked by YouTube*, *no captions*, or *not checked*;
+- uses Claude's overall **AI check** (copy likelihood from title, description, duration and channel) in place of the transcript score for those rows, and shows weak matches automatically so real copies aren't hidden.
+
+If you see "YouTube is blocking this server", run the app from an office or home computer (`streamlit run app.py`): those connections are rarely blocked.
+
+Owners can also list their **other channels to skip** (e.g. their own clips channel), or hide channels in the results.
+
 ## Reviewing results
 
 Results show as a table (✓ Copy? · Thumbnail · Title & channel · Score · Type · Transcript · Thumbnail · Details · Copied part · Uploaded · Views · Link), sorted by score, with weak matches hidden behind a toggle. The owner ticks a row to open that video in a review panel (video plays from the copied part, with a timeline of which minutes were taken). **Matching / Not matching only appear after the video has been opened**, and the case file records which copies were opened before being confirmed.

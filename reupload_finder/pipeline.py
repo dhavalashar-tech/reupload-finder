@@ -9,12 +9,13 @@
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, timezone
 from typing import Callable
 
 from . import ai, textsim, thumbs
-from .transcripts import Transcript, youtube_transcript
+from .transcripts import BLOCKED, ERROR, NONE, OK, SKIPPED, Transcript, fetch_transcript
 from .youtube import Video, YouTubeClient, extract_video_id
 
 WEIGHTS = {"transcript": 0.5, "thumbnail": 0.3, "metadata": 0.2}
@@ -41,6 +42,9 @@ class ScanOptions:
     keep_after_filter: int = 30
     judge_top: int = 10
     search_languages: str = "Hindi and English"
+    transcript_top: int = 10  # fetch transcripts for this many candidates only (fewer requests, less blocking)
+    transcript_delay: float = 1.0  # seconds between transcript requests
+    exclude_channels: list[str] = field(default_factory=list)  # owner's other channels: names or UC... ids
 
 
 @dataclass
@@ -60,6 +64,8 @@ class Match:
     band: str = "weak"
     days_vs_youtube: int | None = None  # negative = uploaded before the owner's YouTube upload
     days_vs_first: int | None = None  # vs the owner's first publish anywhere
+    ai_likelihood: int | None = None  # Claude's overall copy likelihood; stands in when no transcript
+    transcript_status: str = ""  # ok / none / blocked / error / skipped
 
     @property
     def id(self) -> str:
@@ -93,8 +99,16 @@ class ScanResult:
 class Deps:
     yt: YouTubeClient
     ai_client: object | None = None  # anthropic.Anthropic; None skips the Claude steps
-    get_transcript: Callable[[str], Transcript | None] = youtube_transcript
+    get_transcript: Callable = fetch_transcript  # returns (Transcript|None, status) or just Transcript|None
     load_image: Callable[[str], object] = thumbs.load_image
+    sleep: Callable[[float], None] = time.sleep
+
+
+def _get_tr(deps: Deps, vid: str) -> tuple[Transcript | None, str]:
+    r = deps.get_transcript(vid)
+    if isinstance(r, tuple):
+        return r
+    return r, (OK if r else NONE)
 
 
 def _day(iso: str) -> date | None:
@@ -113,6 +127,8 @@ def combine(m: Match, opts: ScanOptions) -> int:
     if opts.use_transcript:
         vals = [v for v in (m.transcript, m.transcript_ai) if v is not None and v >= 0]
         t = max(vals) if vals else None
+        if t is None and m.ai_likelihood is not None:
+            t = m.ai_likelihood  # no transcript to compare: Claude's overall judgement takes its place
     parts = {"transcript": t, "thumbnail": m.thumbnail if opts.use_thumbnail else None,
              "metadata": m.metadata if opts.use_metadata else None}
     have = {k: v for k, v in parts.items() if v is not None}
@@ -145,7 +161,12 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
     vid = extract_video_id(video_url_or_id)
     original = deps.yt.video(vid)
     say(1, STEPS[1])
-    tr = owner_transcript or (deps.get_transcript(vid) if opts.use_transcript else None)
+    if owner_transcript is not None:
+        tr, owner_status = owner_transcript, OK
+    elif opts.use_transcript:
+        tr, owner_status = _get_tr(deps, vid)
+    else:
+        tr, owner_status = None, SKIPPED
     title_q = " ".join(textsim._clean_title(original.title).split()[:12]) or original.title
     queries: list[tuple[str, str, str | None]] = [(title_q, "title", None)]
     if deps.ai_client is not None and (tr or original.description):
@@ -164,7 +185,15 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         for cid in deps.yt.search(q, opts.results_per_query, lang):
             if cid != vid:
                 found.setdefault(cid, []).append(why)
-    cands = [v for v in deps.yt.videos(list(found)) if v.channel_id != original.channel_id]
+    excl = {x.strip().lower().lstrip("@") for x in opts.exclude_channels if x.strip()}
+    cands, n_excluded = [], 0
+    for v in deps.yt.videos(list(found)):
+        if v.channel_id == original.channel_id:
+            continue
+        if excl and (v.channel.strip().lower().lstrip("@") in excl or v.channel_id.lower() in excl):
+            n_excluded += 1
+            continue
+        cands.append(v)
 
     # 2. Cheap filter
     say(3, STEPS[3])
@@ -186,19 +215,39 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
     for m in keep:
         m.video["subscribers"] = subs.get(m.video["channel_id"])
 
-    # 3. Transcripts
+    # 3. Transcripts: only the most promising candidates, spaced out, and stop early if YouTube blocks us
     say(4, STEPS[4])
     cand_text: dict[str, str] = {}
-    n_tr = 0
+    counts = {OK: 0, NONE: 0, BLOCKED: 0, ERROR: 0}
+    tried = 0
     if opts.use_transcript and tr:
-        for m in keep:
-            ct = deps.get_transcript(m.id)
+        order = sorted(keep, key=lambda m: prelim(m) + (30 if any(w != "title" for w in m.found_via) else 0),
+                       reverse=True)
+        blocked_streak = 0
+        for m in order:
+            if tried >= opts.transcript_top:
+                m.transcript_status = SKIPPED
+                continue
+            if blocked_streak >= 2:
+                m.transcript_status = BLOCKED  # YouTube is refusing this server: don't keep knocking
+                counts[BLOCKED] += 1
+                continue
+            if tried and opts.transcript_delay:
+                deps.sleep(opts.transcript_delay)
+            tried += 1
+            ct, status = _get_tr(deps, m.id)
+            blocked_streak = blocked_streak + 1 if status == BLOCKED else 0
+            m.transcript_status = status
+            counts[status] = counts.get(status, 0) + 1
             if ct and ct.segments:
-                n_tr += 1
                 cand_text[m.id] = ct.text
                 tm = textsim.transcript_match(tr, ct)
                 m.transcript, m.share_of_candidate, m.share_of_original = tm.score, tm.share_of_candidate, tm.share_of_original
                 m.overlaps = [o.to_dict() for o in sorted(tm.overlaps[:5], key=lambda o: o.orig_start)]  # 5 biggest, in time order
+    else:
+        for m in keep:
+            m.transcript_status = SKIPPED if not opts.use_transcript else owner_status
+    n_tr = counts[OK]
 
     # 4. AI judgement on the top few
     say(5, STEPS[5])
@@ -210,7 +259,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
     if deps.ai_client is not None and top:
         payload = [{"cid": f"k{i}", "title": m.video["title"], "channel": m.video["channel"],
                     "description": m.video["description"][:500], "duration_s": m.video["duration_s"],
-                    "transcript": cand_text.get(m.id),
+                    "transcript": cand_text.get(m.id), "transcript_status": m.transcript_status,
                     "scores": {"metadata": m.metadata, "thumbnail": m.thumbnail, "transcript_words": m.transcript}}
                    for i, m in enumerate(top)]
         verdicts, u = ai.judge(original, tr.text if tr else "", payload, deps.ai_client)
@@ -220,7 +269,8 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
             if v:
                 judged += 1
                 m.copy_type, m.explanation = v.copy_type, v.explanation
-                m.transcript_ai = v.transcript_similarity if v.transcript_similarity >= 0 else None
+                m.transcript_ai = v.transcript_similarity if (v.transcript_similarity >= 0 and m.id in cand_text) else None
+                m.ai_likelihood = max(0, min(100, v.copy_likelihood))
 
     # 5. Final scores. Dates are informational only.
     say(6, STEPS[6])
@@ -242,6 +292,8 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         first_date=opts.first_date or (original.published_at or "")[:10],
         matches=keep,
         stats={"queries": [q for q, _, _ in queries], "candidates_found": len(cands), "after_filter": len(keep),
-               "transcripts_found": n_tr, "judged": judged, "quota_units": deps.yt.units, "ai_usage": usage},
+               "transcripts_found": n_tr, "judged": judged, "excluded": n_excluded,
+               "transcripts": {"owner": owner_status, "tried": tried,
+                               **counts, "limit": opts.transcript_top}, "quota_units": deps.yt.units, "ai_usage": usage},
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )

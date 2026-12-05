@@ -41,23 +41,44 @@ class Transcript:
 PREFERRED_LANGS = ["en", "hi", "en-IN", "mr", "gu", "ta", "te", "bn", "pa", "ar", "ur", "es"]
 
 
-def youtube_transcript(video_id: str) -> Transcript | None:
-    """Any caption track for a public video, manual captions first. None if there is none or it is blocked."""
+# Why a transcript is missing. "blocked" means YouTube refused this server, which is fixable by
+# running from another network; "none" means the video simply has no captions.
+OK, NONE, BLOCKED, ERROR, SKIPPED = "ok", "none", "blocked", "error", "skipped"
+
+_CACHE: dict[str, tuple["Transcript | None", str]] = {}  # per server process; blocked results are never cached
+
+
+def fetch_transcript(video_id: str) -> tuple[Transcript | None, str]:
+    """(transcript, status) for a public video, manual captions first. Status is one of OK/NONE/BLOCKED/ERROR."""
+    if video_id in _CACHE:
+        return _CACHE[video_id]
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
+        from youtube_transcript_api import _errors as yerr
     except ImportError:
-        return None
+        return None, ERROR
     try:
-        tlist = YouTubeTranscriptApi().list(video_id)
-        tracks = list(tlist)
+        tracks = list(YouTubeTranscriptApi().list(video_id))
         if not tracks:
-            return None
-        rank = {c: i for i, c in enumerate(PREFERRED_LANGS)}
-        tracks.sort(key=lambda t: (t.is_generated, rank.get(t.language_code, 99)))
-        t = tracks[0]
-        fetched = t.fetch()
-        segs = [Segment(float(s.start), float(s.duration), s.text.replace("\n", " ").strip()) for s in fetched]
-        return Transcript(segs, t.language_code, "youtube-auto" if t.is_generated else "youtube-manual")
+            out = (None, NONE)
+        else:
+            rank = {c: i for i, c in enumerate(PREFERRED_LANGS)}
+            tracks.sort(key=lambda t: (t.is_generated, rank.get(t.language_code, 99)))
+            t = tracks[0]
+            segs = [Segment(float(x.start), float(x.duration), x.text.replace("\n", " ").strip()) for x in t.fetch()]
+            out = (Transcript(segs, t.language_code, "youtube-auto" if t.is_generated else "youtube-manual"), OK)
+    except (yerr.RequestBlocked, yerr.PoTokenRequired):
+        return None, BLOCKED
+    except yerr.YouTubeRequestFailed as e:
+        return None, BLOCKED if "429" in str(e) or "Too Many" in str(e) else ERROR
+    except (yerr.TranscriptsDisabled, yerr.NoTranscriptFound):
+        out = (None, NONE)
     except Exception:
-        # No captions, captions disabled, IP blocked, video unavailable... all mean "unknown".
-        return None
+        return None, ERROR
+    _CACHE[video_id] = out
+    return out
+
+
+def youtube_transcript(video_id: str) -> Transcript | None:
+    """Transcript only (None when missing for any reason)."""
+    return fetch_transcript(video_id)[0]
