@@ -1,6 +1,8 @@
 """Turn the matches an owner confirmed into a Ping Shield case: summary text, JSON file, optional email."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import secrets
@@ -77,8 +79,61 @@ def save(case_id: str, result: ScanResult, confirmed: list[str], contact: Contac
     return out
 
 
-def email_team(case_id: str, text: str, reply_to: str, env: dict | None = None) -> bool:
-    """Email the case to the Ping Shield inbox if SMTP settings exist. Returns True if sent."""
+def _copied(m) -> str:
+    return "; ".join(f"{fmt_time(o['orig_start'])}-{fmt_time(o['orig_end'])}"
+                     for o in sorted(m.overlaps, key=lambda o: o["orig_start"]))
+
+
+def _transcript(m):
+    vals = [v for v in (m.transcript, m.transcript_ai) if v is not None and v >= 0]
+    return max(vals) if vals else ""
+
+
+def results_csv(result: ScanResult, decisions: dict[str, str] | None = None) -> str:
+    """Creator download: every match with scores and the creator's decision."""
+    decisions = decisions or {}
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Your decision", "Title", "Channel", "Score %", "Strength", "Type", "Transcript %", "Thumbnail %",
+                "Details %", "Copied part of your video", "Uploaded", "Views", "Link"])
+    for m in result.matches:
+        v = m.video
+        w.writerow([{"yes": "Copy", "no": "Not a copy"}.get(decisions.get(m.id), "Not reviewed"), v["title"],
+                    v["channel"], m.combined, m.band, COPY_LABEL.get(m.copy_type, ""), _transcript(m),
+                    "" if m.thumbnail is None else m.thumbnail, "" if m.metadata is None else m.metadata,
+                    _copied(m), v["published_at"][:10], v["views"], f"https://www.youtube.com/watch?v={v['id']}"])
+    return out.getvalue()
+
+
+def team_csv(case_id: str, result: ScanResult, confirmed: list[str], contact: Contact,
+             opened: list[str] | None = None) -> str:
+    """Ping team file: confirmed copies only, with creator details and blank columns for the takedown log."""
+    opened = set(opened or [])
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Case ID", "Creator", "Creator email", "Creator phone", "Creator channel", "Rights confirmed",
+                "Original video", "Copy title", "Copy channel", "Copy link", "Type", "Score %", "Transcript %",
+                "Thumbnail %", "Details %", "Copied part of original", "Uploaded", "Views",
+                "Opened by creator before confirming", "Status", "Takedown filed on"])
+    by_id = {m.id: m for m in result.matches}
+    orig = f"https://www.youtube.com/watch?v={result.original['id']}"
+    for mid in confirmed:
+        m = by_id.get(mid)
+        if not m:
+            continue
+        v = m.video
+        w.writerow([case_id, contact.name, contact.email, contact.phone, contact.channel,
+                    "yes" if contact.owns_rights else "no", orig, v["title"], v["channel"],
+                    f"https://www.youtube.com/watch?v={v['id']}", COPY_LABEL.get(m.copy_type, ""), m.combined,
+                    _transcript(m), "" if m.thumbnail is None else m.thumbnail,
+                    "" if m.metadata is None else m.metadata, _copied(m), v["published_at"][:10], v["views"],
+                    "yes" if mid in opened else "no", "", ""])
+    return out.getvalue()
+
+
+def email_team(case_id: str, text: str, reply_to: str, env: dict | None = None,
+               attachment_csv: str | None = None) -> bool:
+    """Email the case to the Ping Shield inbox if SMTP settings exist, with the team CSV attached. True if sent."""
     env = env or os.environ
     host, to = env.get("SMTP_HOST"), env.get("CASE_EMAIL_TO")
     if not host or not to:
@@ -90,6 +145,9 @@ def email_team(case_id: str, text: str, reply_to: str, env: dict | None = None) 
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.set_content(text)
+    if attachment_csv:
+        msg.add_attachment(attachment_csv.encode("utf-8-sig"), maintype="text", subtype="csv",
+                           filename=f"{case_id}.csv")
     with smtplib.SMTP(host, int(env.get("SMTP_PORT", 587)), timeout=30) as s:
         s.starttls()
         if env.get("SMTP_USER"):

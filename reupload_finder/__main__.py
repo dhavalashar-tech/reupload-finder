@@ -52,7 +52,6 @@ def print_result(res: pipeline.ScanResult) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="reupload_finder", description="Find reuploads of a YouTube video.")
     ap.add_argument("video", nargs="?", help="YouTube URL or 11-character video id")
-    ap.add_argument("--file", help="Original video/audio file to transcribe (needs OPENAI_API_KEY or faster-whisper)")
     ap.add_argument("--first-platform", default="YouTube")
     ap.add_argument("--first-date", default="", help="YYYY-MM-DD you first published it anywhere")
     ap.add_argument("--no-transcript", action="store_true")
@@ -82,17 +81,12 @@ def main(argv: list[str] | None = None) -> int:
         ai_client = anthropic.Anthropic()
     else:
         print("No ANTHROPIC_API_KEY: title search only, no AI verdicts.", file=sys.stderr)
-    owner_tr = None
-    if args.file:
-        from .transcripts import whisper_transcript
-        print("Transcribing your file...", file=sys.stderr)
-        owner_tr = whisper_transcript(args.file)
     opts = pipeline.ScanOptions(not args.no_transcript, not args.no_thumbnail, not args.no_metadata,
                                 args.first_platform, args.first_date, max_queries=args.queries,
                                 search_languages=args.languages)
     try:
         res = pipeline.scan(args.video, pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client), opts,
-                            owner_transcript=owner_tr, progress=lambda i, msg: print(f"[{i + 1}/{len(pipeline.STEPS)}] {msg}",
+                            progress=lambda i, msg: print(f"[{i + 1}/{len(pipeline.STEPS)}] {msg}",
                                                                                      file=sys.stderr))
     except (ValueError, YouTubeError, RuntimeError) as e:
         print(f"Error: {e}", file=sys.stderr)
