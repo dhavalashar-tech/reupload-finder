@@ -228,6 +228,10 @@ if password_ok():
                                       ["YouTube", "Instagram", "Facebook", "TikTok", "My website", "Other"])
         first_date = c2.date_input("First published on", value=None, max_value=date.today())
         st.caption("Copies uploaded before your YouTube video are still shown. Dates are there for you to judge.")
+        skip = st.text_input("Your other channels to skip (optional)",
+                             placeholder="e.g. Raj Shamani Clips, Raj Shamani Shorts",
+                             help="Channel names exactly as shown on YouTube, separated by commas. "
+                                  "Their videos won't be listed as copies.")
         s1, s2, s3 = st.columns(3)
         use_t = s1.checkbox("Match transcript", value=True)
         use_th = s2.checkbox("Match thumbnail", value=True)
@@ -248,7 +252,8 @@ if password_ok():
             opts = pipeline.ScanOptions(use_transcript=use_t, use_thumbnail=use_th, use_metadata=use_m,
                                         first_platform=first_platform,
                                         first_date=first_date.isoformat() if first_date else "",
-                                        max_queries=max_q, search_languages=langs or "Hindi and English")
+                                        max_queries=max_q, search_languages=langs or "Hindi and English",
+                                        exclude_channels=[x for x in skip.split(",") if x.strip()])
             res = run_scan(url, opts)
             if res:
                 ss.result, ss.demo, ss.decisions, ss.opened, ss.current = res.to_dict(), False, {}, set(), None
@@ -261,18 +266,45 @@ if password_ok():
             st.info("Example only: an invented video and invented copies.")
         st.markdown(ui.original_block(res.original, res.first_platform, res.first_date) +
                     ui.stats_block(res.matches, res.stats.get("candidates_found", 0)), unsafe_allow_html=True)
-        if res.transcript_source == "none" and not demo:
-            st.warning("Your video has no captions we could read yet, so transcript matching was skipped. "
-                       "New uploads usually get captions within a day: try again tomorrow.")
-
+        tstat = res.stats.get("transcripts") or {}
+        owner = tstat.get("owner", "ok" if res.transcript_source != "none" else "none")
+        transcript_problem = False
+        if not demo and use["transcript"]:
+            if owner == "blocked":
+                transcript_problem = True
+                st.warning("**YouTube is blocking transcript requests from this server**, so transcript matching "
+                           "couldn't run. Scores below use the thumbnail, title/details and the AI check. Running the "
+                           "tool from an office or home computer usually fixes this.")
+            elif owner in ("none", "error"):
+                transcript_problem = True
+                st.warning("Your video has no captions we could read yet, so transcript matching was skipped. "
+                           "New uploads usually get captions within a day: try again tomorrow.")
+            elif tstat.get("tried"):
+                got, blocked = tstat.get("ok", 0), tstat.get("blocked", 0)
+                total = got + blocked + tstat.get("none", 0) + tstat.get("error", 0)
+                if blocked:
+                    transcript_problem = got < total / 2
+                    st.warning(f"Transcripts compared for **{got} of {total}** top matches. YouTube is blocking "
+                               f"this server, so {blocked} rows rely on the thumbnail, title/details and the "
+                               "AI check. Running the tool from an office or home computer usually fixes this.")
+                else:
+                    st.caption(f"Transcripts compared for {got} of {total} top matches"
+                               + (f" ({total - got} had no captions)." if total > got else "."))
+        if res.stats.get("excluded"):
+            st.caption(f"Skipped {res.stats['excluded']} videos from your other channels.")
         weak = [m for m in res.matches if m.band == "weak"]
         h1, h2, h3 = st.columns([3, 2, 2], vertical_alignment="bottom")
         h1.markdown(f'<div class="rf-head"><b>Possible copies</b><span>{len(res.matches)} found · sorted by score</span></div>',
                     unsafe_allow_html=True)
-        show_weak = h2.toggle(f"Show weak matches ({len(weak)})", value=False) if weak else False
+        show_weak = h2.toggle(f"Show weak matches ({len(weak)})", value=transcript_problem,
+                              help="Shown automatically when transcripts couldn't be checked, so real copies "
+                                   "aren't hidden.") if weak else False
         h3.download_button("Download results (.csv)", cases.results_csv(res, ss.decisions),
                            file_name=f"reupload-finder-{res.original['id']}.csv", mime="text/csv", width="stretch")
-        shown = [m for m in res.matches if show_weak or m.band != "weak"]
+        channels = sorted({m.video["channel"] for m in res.matches})
+        hide = st.multiselect("Hide channels (e.g. your own clip channels)", channels, default=[],
+                              placeholder="Choose channels to hide") if len(channels) > 1 else []
+        shown = [m for m in res.matches if (show_weak or m.band != "weak") and m.video["channel"] not in hide]
 
         if not res.matches:
             st.success("No likely copies found on YouTube for this video.")

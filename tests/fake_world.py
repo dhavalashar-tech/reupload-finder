@@ -160,11 +160,11 @@ PLAN = {"queries": [
     {"q": "मुंबई लोकल हर 3 मिनट", "language": "hi", "why": "Hindi title translation"},
 ]}
 JUDGE = {
-    "Viral Facts Hub": ("full_reupload", 98, "The whole video reuploaded with a new title and a mirrored thumbnail."),
-    "Gyan Ki Baatein": ("translated_or_dubbed", 84, "Your script translated into Hindi line by line, over a recoloured copy of your thumbnail."),
-    "daily.clips.in": ("clip", 100, "About 40 seconds of your signalling explanation cut into a Short."),
-    "Rail Nerd TV": ("compilation", 55, "Your section on block signals and Kavach sits inside a longer compilation."),
-    "Engineering Simplified": ("same_topic_not_copy", 5, "A different video on the same topic with its own script."),
+    "Viral Facts Hub": ("full_reupload", 98, "The whole video reuploaded with a new title and a mirrored thumbnail.", 82),
+    "Gyan Ki Baatein": ("translated_or_dubbed", 84, "Your script translated into Hindi line by line, over a recoloured copy of your thumbnail.", 75),
+    "daily.clips.in": ("clip", 100, "About 40 seconds of your signalling explanation cut into a Short.", 60),
+    "Rail Nerd TV": ("compilation", 55, "Your section on block signals and Kavach sits inside a longer compilation.", 50),
+    "Engineering Simplified": ("same_topic_not_copy", 5, "A different video on the same topic with its own script.", 10),
 }
 SENT: list[dict] = []
 
@@ -178,9 +178,12 @@ def _claude_handler(req: httpx.Request) -> httpx.Response:
     else:
         text = body["messages"][0]["content"]
         cands = [json.loads(l) for l in text.split("<candidates>\n", 1)[1].split("\n</candidates>")[0].splitlines()]
-        out = {"verdicts": [{"cid": c["cid"], "copy_type": JUDGE.get(c["channel"], ("unclear", -1, "Not enough to tell."))[0],
-                             "transcript_similarity": JUDGE.get(c["channel"], ("", -1, ""))[1],
-                             "explanation": JUDGE.get(c["channel"], ("", -1, "Not enough to tell."))[2]} for c in cands]}
+        out = {"verdicts": []}
+        for c in cands:
+            ctype, sim, why, lik = JUDGE.get(c["channel"], ("unclear", -1, "Not enough to tell.", 20))
+            out["verdicts"].append({"cid": c["cid"], "copy_type": ctype,
+                                    "transcript_similarity": sim if c.get("transcript") else -1,
+                                    "copy_likelihood": lik, "explanation": why})
     return httpx.Response(200, json={"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
                                      "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
                                      "stop_reason": "end_turn", "stop_sequence": None,

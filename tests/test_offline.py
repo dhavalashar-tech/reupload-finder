@@ -14,9 +14,12 @@ import fake_world as W  # noqa: E402
 from reupload_finder import cases, pipeline, textsim, youtube  # noqa: E402
 
 
+SLEEPS: list = []
+
+
 def run_scan(**kw):
-    deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=W.get_transcript,
-                         load_image=W.load_image)
+    deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=kw.pop("get_transcript", W.get_transcript),
+                         load_image=W.load_image, sleep=SLEEPS.append)
     opts = pipeline.ScanOptions(first_platform="Instagram", first_date="2026-10-10", **kw)
     steps = []
     res = pipeline.scan("https://youtu.be/orig0000001", deps, opts, progress=lambda i, m: steps.append(i))
@@ -61,12 +64,45 @@ def test_full_scan():
 
 
 def test_signals_off_and_no_ai():
-    deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=None, get_transcript=W.get_transcript, load_image=W.load_image)
+    deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=None, get_transcript=W.get_transcript, load_image=W.load_image,
+                         sleep=lambda s: None)
     res = pipeline.scan("orig0000001", deps, pipeline.ScanOptions(use_thumbnail=False))
     by = {m.id: m for m in res.matches}
     assert all(m.thumbnail is None for m in res.matches)
     assert by["copyfull001"].band == "strong"  # transcript + metadata alone still catch it
     assert res.stats["judged"] == 0
+
+
+def test_blocked_server_falls_back_to_ai():
+    """YouTube blocks every candidate transcript: stop after two tries, report it, and let Claude's verdict carry."""
+    calls = []
+
+    def blocked(vid):
+        if vid == "orig0000001":
+            return W.TRANSCRIPTS[vid], "ok"
+        calls.append(vid)
+        return None, "blocked"
+
+    res, _, _ = run_scan(get_transcript=blocked)
+    by = {m.id: m for m in res.matches}
+    t = res.stats["transcripts"]
+    assert len(calls) == 2 and t["owner"] == "ok" and t["ok"] == 0 and t["blocked"] >= 2, (calls, t)
+    full = by["copyfull001"]
+    assert full.transcript is None and full.transcript_status == "blocked" and full.transcript_ai is None
+    assert full.ai_likelihood == 82 and full.band == "strong", full.combined  # not buried as "weak"
+    assert by["sametopic01"].band == "weak"
+
+
+def test_owner_blocked_and_exclusions_and_limit():
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), exclude_channels=["Viral Facts Hub", "  "])
+    assert res.stats["transcripts"]["owner"] == "blocked" and res.stats["excluded"] == 1
+    assert "copyfull001" not in [m.id for m in res.matches]
+    assert all(m.transcript is None for m in res.matches)
+    SLEEPS.clear()
+    res, _, _ = run_scan(transcript_top=2)
+    t = res.stats["transcripts"]
+    assert t["tried"] == 2 and sum(m.transcript_status == "skipped" for m in res.matches) >= 1, t
+    assert SLEEPS == [1.0], SLEEPS  # one pause between the two requests
 
 
 def test_case_summary(tmp_path=None):
@@ -103,6 +139,8 @@ if __name__ == "__main__":
     test_transcript_overlap_and_ranges()
     res = test_full_scan()
     test_signals_off_and_no_ai()
+    test_blocked_server_falls_back_to_ai()
+    test_owner_blocked_and_exclusions_and_limit()
     test_case_summary()
     if "--write-sample" in sys.argv:
         write_sample(res)

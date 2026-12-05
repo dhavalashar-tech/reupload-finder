@@ -32,13 +32,23 @@
     "after_filter": 5,
     "transcripts_found": 5,
     "judged": 5,
+    "excluded": 0,
+    "transcripts": {
+      "owner": "ok",
+      "tried": 5,
+      "ok": 5,
+      "none": 0,
+      "blocked": 0,
+      "error": 0,
+      "limit": 10
+    },
     "quota_units": 403,
     "ai_usage": {
       "input_tokens": 3000,
       "output_tokens": 600
     }
   },
-  "created_at": "2026-12-04T08:03:47+00:00",
+  "created_at": "2026-12-05T09:17:21+00:00",
   "matches": [
     {
       "video": {
@@ -85,7 +95,9 @@
       "combined": 98,
       "band": "strong",
       "days_vs_youtube": -2,
-      "days_vs_first": 2
+      "days_vs_first": 2,
+      "ai_likelihood": 82,
+      "transcript_status": "ok"
     },
     {
       "video": {
@@ -126,7 +138,9 @@
       "combined": 85,
       "band": "strong",
       "days_vs_youtube": 2,
-      "days_vs_first": 6
+      "days_vs_first": 6,
+      "ai_likelihood": 60,
+      "transcript_status": "ok"
     },
     {
       "video": {
@@ -158,7 +172,9 @@
       "combined": 84,
       "band": "strong",
       "days_vs_youtube": 6,
-      "days_vs_first": 10
+      "days_vs_first": 10,
+      "ai_likelihood": 75,
+      "transcript_status": "ok"
     },
     {
       "video": {
@@ -199,7 +215,9 @@
       "combined": 48,
       "band": "possible",
       "days_vs_youtube": 19,
-      "days_vs_first": 23
+      "days_vs_first": 23,
+      "ai_likelihood": 50,
+      "transcript_status": "ok"
     },
     {
       "video": {
@@ -236,7 +254,9 @@
       "combined": 14,
       "band": "weak",
       "days_vs_youtube": -41,
-      "days_vs_first": -37
+      "days_vs_first": -37,
+      "ai_likelihood": 10,
+      "transcript_status": "ok"
     }
   ],
   "demo": true

@@ -32,7 +32,11 @@ def print_result(res: pipeline.ScanResult) -> None:
     o = res.original
     print(f"\nOriginal: {o['title']}  ({o['channel']}, YouTube {o['published_at'][:10]})")
     print(f"Checked {res.stats.get('candidates_found', 0)} videos, {len(res.matches)} kept, "
-          f"{res.stats.get('quota_units', 0)} YouTube units used.\n")
+          f"{res.stats.get('quota_units', 0)} YouTube units used.")
+    t = res.stats.get("transcripts") or {}
+    if t:
+        print(f"Transcripts: yours {t.get('owner')}; compared {t.get('ok', 0)} of {t.get('tried', 0)} tried"
+              + (f", {t['blocked']} BLOCKED by YouTube" if t.get("blocked") else "") + "\n")
     for m in res.matches:
         v = m.video
         when = "" if m.days_vs_youtube is None else (f"{-m.days_vs_youtube}d BEFORE your YouTube upload"
@@ -40,6 +44,7 @@ def print_result(res: pipeline.ScanResult) -> None:
         print(f"{m.combined:3d}% {m.band.upper():8s} {COPY_LABEL.get(m.copy_type, ''):20s} {v['title'][:60]}")
         print(f"      {v['channel']} · https://www.youtube.com/watch?v={v['id']} · {when}")
         sig = [f"{k} {x}%" for k, x in (("transcript", m.transcript), ("ai-transcript", m.transcript_ai),
+                                         ("ai-check", m.ai_likelihood),
                                          ("thumbnail", m.thumbnail), ("details", m.metadata)) if x is not None]
         print("      " + ", ".join(sig))
         for ov in m.overlaps[:3]:
@@ -59,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-metadata", action="store_true")
     ap.add_argument("--queries", type=int, default=6, help="Search queries besides the title (100 units each)")
     ap.add_argument("--languages", default="Hindi and English", help="Languages to search in")
+    ap.add_argument("--exclude", default="", help="Your other channels to skip, comma separated")
     ap.add_argument("--json", help="Save the full scan as JSON to this path")
     ap.add_argument("--demo", action="store_true", help="Show the bundled example scan (no API calls)")
     args = ap.parse_args(argv)
@@ -83,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         print("No ANTHROPIC_API_KEY: title search only, no AI verdicts.", file=sys.stderr)
     opts = pipeline.ScanOptions(not args.no_transcript, not args.no_thumbnail, not args.no_metadata,
                                 args.first_platform, args.first_date, max_queries=args.queries,
-                                search_languages=args.languages)
+                                search_languages=args.languages,
+                                exclude_channels=[x for x in args.exclude.split(",") if x.strip()])
     try:
         res = pipeline.scan(args.video, pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client), opts,
                             progress=lambda i, msg: print(f"[{i + 1}/{len(pipeline.STEPS)}] {msg}",

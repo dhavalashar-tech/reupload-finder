@@ -216,7 +216,11 @@ def match_block(m, first_platform: str, orig_duration: int, use: dict) -> str:
     t = m.transcript_ai if (m.transcript or 0) < (m.transcript_ai or 0) else m.transcript
     bars = ""
     if use.get("transcript", True):
-        bars += _bar("Transcript", t)
+        why_missing = {"blocked": "blocked by YouTube", "none": "no captions", "skipped": "not checked",
+                       "error": "couldn't load"}.get(getattr(m, "transcript_status", ""), "not available")
+        bars += _bar("Transcript", t, why_missing)
+        if t is None and getattr(m, "ai_likelihood", None) is not None:
+            bars += _bar("AI check", m.ai_likelihood)
     if use.get("thumbnail", True):
         bars += _bar("Thumbnail", m.thumbnail)
     if use.get("metadata", True):
