@@ -31,13 +31,13 @@ streamlit run app.py
 python -m reupload_finder "https://www.youtube.com/watch?v=VIDEO_ID" --first-platform Instagram --first-date 2026-10-12 --json scan.json
 ```
 
-Optional keys: `OPENAI_API_KEY` to transcribe an uploaded original file (or `pip install faster-whisper` to do it locally), and the `SMTP_*` + `CASE_EMAIL_TO` settings to email each case to the Ping Shield inbox.
+Optional: the `SMTP_*` + `CASE_EMAIL_TO` settings email each case to the Ping Shield inbox, with a CSV of the confirmed copies attached.
 
 ## How a scan works
 
 | Step | What happens | Cost |
 |---|---|---|
-| 0 | Video details; owner transcript from captions (or Whisper on the uploaded file); Claude writes 4–6 search queries from distinctive spoken phrases + Hindi/English translations | 1 unit, 1 Claude call |
+| 0 | Video details; owner transcript from the video's YouTube captions; Claude writes 4–6 search queries from distinctive spoken phrases + Hindi/English translations | 1 unit, 1 Claude call |
 | 1 | YouTube search with the title and each query; owner's own channel removed | 100 units per query |
 | 2 | Title/description/tags/duration score + thumbnail perceptual hash (mirror-aware). Loose filter: anything found via a spoken phrase is always kept | 1 unit per 50 videos |
 | 3 | Transcript overlap on the ~30 survivors, with matching time ranges ("your 02:10–03:05 = their 00:00–00:55") | none |
@@ -45,6 +45,13 @@ Optional keys: `OPENAI_API_KEY` to transcribe an uploaded original file (or `pip
 | 5 | Combined score = transcript 50%, thumbnail 30%, details 20% (over the signals switched on). Bands: strong ≥70, possible ≥45 | — |
 
 **Upload dates are never used to filter or score.** They are shown next to each match ("2 days before your YouTube upload · after your Instagram post") so the owner can judge, since many creators publish on other platforms first.
+
+## Reviewing results
+
+Results show as a table (✓ Copy? · Thumbnail · Title & channel · Score · Type · Transcript · Thumbnail · Details · Copied part · Uploaded · Views · Link), sorted by score, with weak matches hidden behind a toggle. The owner ticks a row to open that video in a review panel (video plays from the copied part, with a timeline of which minutes were taken). **Matching / Not matching only appear after the video has been opened**, and the case file records which copies were opened before being confirmed.
+
+- **Creator export:** "Download results (.csv)" with every match and the owner's decisions.
+- **Ping team export:** a CSV of the confirmed copies, creator details, and blank *Status* / *Takedown filed on* columns, attached to the case email (or downloadable if email isn't set up).
 
 ## Costs and limits (estimates)
 
@@ -57,13 +64,15 @@ Optional keys: `OPENAI_API_KEY` to transcribe an uploaded original file (or `pip
 ## Files
 
 - `reupload_finder/youtube.py` – Data API calls (videos, search, channels), quota counter, friendly errors.
-- `reupload_finder/transcripts.py` – caption tracks for any public video; Whisper (OpenAI API or local) for uploads.
+- `reupload_finder/transcripts.py` – caption tracks for any public video.
 - `reupload_finder/thumbs.py` – perceptual-hash thumbnail similarity, mirror- and letterbox-aware.
 - `reupload_finder/textsim.py` – metadata score; transcript overlap with matching time ranges.
 - `reupload_finder/ai.py` – Claude prompts + Pydantic schemas (search plan, verdicts). YouTube text is treated as untrusted data.
 - `reupload_finder/pipeline.py` – the 5-step funnel and scoring.
-- `reupload_finder/cases.py` – case ID, summary text, JSON save, optional email.
-- `app.py` – Streamlit web page (password, scan, match cards with Watch/Confirm, contact form).
+- `reupload_finder/cases.py` – case ID, summary text, creator/team CSV exports, JSON save, optional email.
+- `reupload_finder/ui.py` – Ping brand styling (colours, header, stat tiles, review panel).
+- `app.py` – Streamlit web page (password, scan, results table, review panel, contact form).
+- `assets/ping-logo.png` – Ping logo used in the header.
 - `tests/` – mocked YouTube, transcripts, thumbnails and Claude; `python tests/test_offline.py --write-sample` refreshes the demo.
 
 ## Next steps (not in this MVP)

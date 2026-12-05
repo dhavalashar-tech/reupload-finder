@@ -1,4 +1,4 @@
-"""Transcripts: from YouTube captions, or from an uploaded file with Whisper.
+"""Transcripts from YouTube caption tracks (no file upload in this version).
 
 Note on candidate videos: YouTube's official API only lets an owner download captions of their OWN
 videos. For other channels' videos this module uses the open-source youtube-transcript-api library,
@@ -7,7 +7,6 @@ the pipeline treats a missing transcript as "unknown", never as "not a copy".
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, asdict
 
 
@@ -25,7 +24,7 @@ class Segment:
 class Transcript:
     segments: list[Segment]
     language: str = ""
-    source: str = ""  # "youtube-manual", "youtube-auto", "whisper"
+    source: str = ""  # "youtube-manual" or "youtube-auto"
 
     @property
     def text(self) -> str:
@@ -62,35 +61,3 @@ def youtube_transcript(video_id: str) -> Transcript | None:
     except Exception:
         # No captions, captions disabled, IP blocked, video unavailable... all mean "unknown".
         return None
-
-
-def whisper_transcript(path: str) -> Transcript:
-    """Transcribe an uploaded video/audio file.
-
-    Uses the OpenAI transcription API if OPENAI_API_KEY is set, otherwise a local faster-whisper
-    model if that package is installed (pip install faster-whisper).
-    """
-    if os.environ.get("OPENAI_API_KEY"):
-        import requests
-        with open(path, "rb") as f:
-            resp = requests.post(
-                "https://api.openai.com/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-                data={"model": os.environ.get("WHISPER_MODEL", "whisper-1"), "response_format": "verbose_json"},
-                files={"file": (os.path.basename(path), f)},
-                timeout=600,
-            )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Transcription failed ({resp.status_code}): {resp.text[:200]}")
-        d = resp.json()
-        segs = [Segment(float(s["start"]), float(s["end"]) - float(s["start"]), s["text"].strip())
-                for s in d.get("segments", [])] or [Segment(0.0, 0.0, d.get("text", ""))]
-        return Transcript(segs, d.get("language", ""), "whisper")
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError as e:
-        raise RuntimeError("To transcribe uploaded files, set OPENAI_API_KEY or `pip install faster-whisper`.") from e
-    model = WhisperModel(os.environ.get("WHISPER_LOCAL_MODEL", "small"), device="auto", compute_type="int8")
-    segments, info = model.transcribe(path)
-    segs = [Segment(float(s.start), float(s.end - s.start), s.text.strip()) for s in segments]
-    return Transcript(segs, info.language or "", "whisper")
