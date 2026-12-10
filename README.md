@@ -54,7 +54,9 @@ Candidate transcripts are read from public captions, which YouTube often blocks 
 - tells the owner why a transcript is missing: *blocked by YouTube*, *no captions*, or *not checked*;
 - uses Claude's overall **AI check** (copy likelihood from title, description, duration and channel) in place of the transcript score for those rows, and shows weak matches automatically so real copies aren't hidden.
 
-If you see "YouTube is blocking this server", run the app from an office or home computer (`streamlit run app.py`): those connections are rarely blocked.
+**Gemini fallback.** If `GEMINI_API_KEY` is set (get one at aistudio.google.com), then whenever YouTube blocks a transcript request, Gemini fetches the public video on Google's side and transcribes it: the owner's video (up to 3 hours) and the 5 most promising candidates (their first 15 minutes; short clips first). It watches at one frame every 5 seconds and low resolution to keep cost down, and stops for the rest of the scan if Gemini's quota runs out. Change the model with `GEMINI_MODEL`. Rows transcribed this way are labelled *Transcript (Gemini)*.
+
+Without Gemini, if you see "YouTube is blocking this server", run the app from an office or home computer (`streamlit run app.py`): those connections are rarely blocked.
 
 Owners can also list their **other channels to skip** (e.g. their own clips channel), or hide channels in the results.
 
@@ -77,6 +79,7 @@ Results show as a table (✓ Copy? · Thumbnail · Title & channel · Score · T
 
 - `reupload_finder/youtube.py` – Data API calls (videos, search, channels), quota counter, friendly errors.
 - `reupload_finder/transcripts.py` – caption tracks for any public video.
+- `reupload_finder/gemini.py` – Gemini fallback that transcribes a public YouTube video by URL.
 - `reupload_finder/thumbs.py` – perceptual-hash thumbnail similarity, mirror- and letterbox-aware.
 - `reupload_finder/textsim.py` – metadata score; transcript overlap with matching time ranges.
 - `reupload_finder/ai.py` – Claude prompts + Pydantic schemas (search plan, verdicts). YouTube text is treated as untrusted data.
