@@ -155,6 +155,10 @@ def test_gemini_quota_stops_and_parser():
     assert part["fileData"]["fileUri"].endswith("v=abcdefghijk") and part["videoMetadata"]["endOffset"] == "600s"
     assert [x.text for x in t.segments] == ["नमस्ते दोस्तों", "आज हम"] and t.segments[0].duration == 7.5
     assert t.source == "gemini" and usage == {"input_tokens": 1200, "output_tokens": 80, "videos": 1}
+    # The exact wiring the web page uses: the scan calls fallback(video_id, seconds)
+    s2 = Sess(Resp(200, {"candidates": [{"content": {"parts": [{"text": '{"language":"en","segments":[]}'}]}}]}))
+    G.make_fallback("KEY123", usage={}, session=s2)("abcdefghijk", 900)
+    assert s2.sent[2]["x-goog-api-key"] == "KEY123" and s2.sent[1]["contents"][0]["parts"][0]["videoMetadata"]["endOffset"] == "900s"
     try:
         G.transcribe("abcdefghijk", api_key="k", session=Sess(Resp(429, {"error": {"message": "Resource exhausted"}})))
         assert False
