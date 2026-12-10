@@ -19,7 +19,8 @@ SLEEPS: list = []
 
 def run_scan(**kw):
     deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=kw.pop("get_transcript", W.get_transcript),
-                         load_image=W.load_image, sleep=SLEEPS.append, gemini=kw.pop("gemini", None))
+                         load_image=W.load_image, sleep=SLEEPS.append, gemini=kw.pop("gemini", None),
+                         transcript_service=kw.pop("service", None))
     opts = pipeline.ScanOptions(first_platform="Instagram", first_date="2026-10-10", **kw)
     steps = []
     res = pipeline.scan("https://youtu.be/orig0000001", deps, opts, progress=lambda i, m: steps.append(i))
@@ -184,6 +185,75 @@ def test_gemini_quota_stops_and_parser():
         assert e.quota and not e.busy
 
 
+def test_transcript_service_before_gemini():
+    """YouTube blocks us; youtube-transcript.io answers in ONE batched call; Gemini only covers what it lacks."""
+    calls, gem_asked = [], []
+
+    def service(ids):
+        calls.append(list(ids))
+        return {i: (None if i == "hindidub001" else W.TRANSCRIPTS.get(i)) for i in ids}
+
+    def gem(vid, seconds):
+        gem_asked.append(vid)
+        return W.TRANSCRIPTS.get(vid)
+
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), service=service, gemini=gem)
+    by = {m.id: m for m in res.matches}
+    assert calls[0] == ["orig0000001"] and len(calls) == 2 and len(calls[1]) >= 4, calls  # owner, then one batch
+    assert res.stats["service"]["owner"] and res.stats["service"]["used"] >= 4
+    assert by["shortclip01"].transcript_via == "service" and by["shortclip01"].transcript >= 90
+    assert gem_asked == ["hindidub001"] and by["hindidub001"].transcript_via == "gemini", gem_asked
+
+
+def test_transcript_service_parsing_and_errors():
+    from reupload_finder import transcript_service as T
+
+    class Resp:
+        def __init__(self, code, d): self.status_code, self.d, self.text = code, d, json.dumps(d)
+        def json(self): return self.d
+
+    class Seq:
+        def __init__(self, resps): self.resps, self.sent = list(resps), []
+        def post(self, url, json, timeout, headers):
+            self.sent.append((url, json, headers)); return self.resps.pop(0)
+
+    # list of objects with tracks -> transcript items, times as strings
+    a = [{"id": "aaaaaaaaaaa", "title": "x", "tracks": [{"language": "hi", "transcript": [
+            {"text": "नमस्ते", "start": "0.5", "dur": "2.0"}, {"text": "दोस्तों", "start": "2.5", "dur": "1.5"}]}]},
+         {"id": "bbbbbbbbbbb", "tracks": []}]
+    sq = Seq([Resp(429, {}), Resp(200, a)])
+    waits = []
+    out = T.fetch_many(["aaaaaaaaaaa", "bbbbbbbbbbb"], token="TOK", session=sq, sleep=waits.append)
+    url, body, headers = sq.sent[-1]
+    assert headers["Authorization"] == "Basic TOK" and body == {"ids": ["aaaaaaaaaaa", "bbbbbbbbbbb"]} and waits == [3]
+    t = out["aaaaaaaaaaa"]
+    assert [x.text for x in t.segments] == ["नमस्ते", "दोस्तों"] and t.segments[1].start == 2.5 and t.language == "hi"
+    assert out["bbbbbbbbbbb"] is None
+    # dict keyed by id, millisecond fields
+    b = {"ccccccccccc": {"transcript": [{"text": "hello", "startMs": 1500, "durationMs": 2000}]}}
+    t = T.fetch_many(["ccccccccccc"], token="t", session=Seq([Resp(200, b)]))["ccccccccccc"]
+    assert t.segments[0].start == 1.5 and t.segments[0].duration == 2.0
+    # 60 ids -> two requests of 50 and 10
+    sq = Seq([Resp(200, []), Resp(200, [])])
+    T.fetch_many([f"v{n:010d}" for n in range(60)], token="t", session=sq)
+    assert [len(x[1]["ids"]) for x in sq.sent] == [50, 10]
+    for code, fatal in ((401, True), (402, True), (500, False)):
+        try:
+            T.fetch_many(["ddddddddddd"], token="t", session=Seq([Resp(code, {"error": "x"})]))
+            assert False
+        except T.ServiceError as e:
+            assert e.fatal == fatal, code
+    # a bad token switches the service off for the rest of the scan
+    n = []
+
+    def bad(ids):
+        n.append(1)
+        raise T.ServiceError("bad token", fatal=True)
+
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), service=bad)
+    assert len(n) == 1 and res.stats["service"]["errors"] == ["bad token"]
+
+
 def test_case_summary(tmp_path=None):
     res, _, _ = run_scan()
     c = cases.Contact("Asha", "asha@example.com", "+91 90000 00000", "City Decoded", "Posted on Instagram first", True)
@@ -222,6 +292,8 @@ if __name__ == "__main__":
     test_owner_blocked_and_exclusions_and_limit()
     test_gemini_fallback_when_blocked()
     test_gemini_quota_stops_and_parser()
+    test_transcript_service_before_gemini()
+    test_transcript_service_parsing_and_errors()
     test_case_summary()
     if "--write-sample" in sys.argv:
         write_sample(res)
