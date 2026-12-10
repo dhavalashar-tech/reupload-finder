@@ -16,8 +16,6 @@ import anthropic
 import pandas as pd
 import streamlit as st
 
-from functools import partial
-
 from reupload_finder import cases, gemini, pipeline, ui
 from reupload_finder.ai import COPY_LABEL
 from reupload_finder.textsim import fmt_time
@@ -77,7 +75,7 @@ def run_scan(url, opts) -> pipeline.ScanResult | None:
     bar = st.progress(0.0, text="Starting…")
     try:
         gusage: dict = {}
-        gem = partial(gemini.transcribe, usage=gusage) if os.environ.get("GEMINI_API_KEY") else None
+        gem = gemini.make_fallback(os.environ.get("GEMINI_API_KEY"), usage=gusage) if os.environ.get("GEMINI_API_KEY") else None
         deps = pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client, gemini=gem)
         n = len(pipeline.STEPS)
         res = pipeline.scan(url, deps, opts, progress=lambda i, msg: bar.progress((i + 1) / n, text=msg + "…"))

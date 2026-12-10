@@ -95,3 +95,10 @@ def transcribe(video_id: str, api_key: str | None = None, max_seconds: int | Non
     segs = [Segment(st, max(0.0, (starts[i + 1] if i + 1 < len(starts) else st + 8) - st), str(s["text"]).strip())
             for i, (st, s) in enumerate(zip(starts, raw))]
     return Transcript(segs, out.get("language", ""), "gemini")
+
+
+def make_fallback(api_key: str | None = None, usage: dict | None = None, session: requests.Session | None = None):
+    """The (video_id, max_seconds) function the scan calls when YouTube blocks a transcript."""
+    def fallback(video_id: str, max_seconds: int | None = None) -> Transcript:
+        return transcribe(video_id, api_key=api_key, max_seconds=max_seconds, session=session, usage=usage)
+    return fallback
