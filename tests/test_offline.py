@@ -19,7 +19,7 @@ SLEEPS: list = []
 
 def run_scan(**kw):
     deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=kw.pop("get_transcript", W.get_transcript),
-                         load_image=W.load_image, sleep=SLEEPS.append)
+                         load_image=W.load_image, sleep=SLEEPS.append, gemini=kw.pop("gemini", None))
     opts = pipeline.ScanOptions(first_platform="Instagram", first_date="2026-10-10", **kw)
     steps = []
     res = pipeline.scan("https://youtu.be/orig0000001", deps, opts, progress=lambda i, m: steps.append(i))
@@ -105,6 +105,63 @@ def test_owner_blocked_and_exclusions_and_limit():
     assert SLEEPS == [1.0], SLEEPS  # one pause between the two requests
 
 
+def test_gemini_fallback_when_blocked():
+    """YouTube blocks everything; Gemini transcribes the owner's video and the top candidates instead."""
+    asked = []
+
+    def gem(vid, seconds):
+        asked.append((vid, seconds))
+        return W.TRANSCRIPTS.get(vid)
+
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), gemini=gem, gemini_top=3)
+    g, by = res.stats["gemini"], {m.id: m for m in res.matches}
+    assert g["owner"] and asked[0] == ("orig0000001", 702), asked  # owner's whole video
+    assert g["used"] == 4 and len(asked) == 4, (g, asked)  # owner + 3 candidates
+    assert all(sec <= 900 for _, sec in asked[1:])
+    via = [m for m in res.matches if m.transcript_via == "gemini"]
+    assert len(via) == 3 and all(m.transcript is not None for m in via)
+    assert by["shortclip01"].transcript_via == "gemini", [(m.id, m.transcript_via) for m in res.matches]
+    assert by["shortclip01"].transcript >= 90 and by["shortclip01"].overlaps
+    assert res.stats["transcripts"]["owner"] == "ok"
+
+
+def test_gemini_quota_stops_and_parser():
+    from reupload_finder import gemini as G
+
+    def broke(vid, seconds):
+        raise G.GeminiError("Gemini error 429: quota", quota=True)
+
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), gemini=broke)
+    assert res.stats["gemini"]["used"] == 0 and len(res.stats["gemini"]["errors"]) == 1  # stopped after the first
+    assert res.stats["transcripts"]["owner"] == "blocked"
+
+    class Resp:
+        def __init__(self, code, d): self.status_code, self.d, self.text = code, d, json.dumps(d)
+        def json(self): return self.d
+
+    class Sess:
+        def __init__(self, resp): self.resp, self.sent = resp, None
+        def post(self, url, json, headers, timeout):
+            self.sent = (url, json, headers); return self.resp
+
+    cut = '{"language": "hi", "segments": [{"start": 0, "text": "नमस्ते दोस्तों"}, {"start": 7.5, "text": "आज हम"}, {"start": 15, "text": "बात कर'
+    sess = Sess(Resp(200, {"candidates": [{"content": {"parts": [{"text": cut}]}}],
+                           "usageMetadata": {"promptTokenCount": 1200, "candidatesTokenCount": 80}}))
+    usage = {}
+    t = G.transcribe("abcdefghijk", api_key="k", max_seconds=600, session=sess, model="m", usage=usage)
+    url, body, headers = sess.sent
+    assert url.endswith("/models/m:generateContent") and headers["x-goog-api-key"] == "k"
+    part = body["contents"][0]["parts"][0]
+    assert part["fileData"]["fileUri"].endswith("v=abcdefghijk") and part["videoMetadata"]["endOffset"] == "600s"
+    assert [x.text for x in t.segments] == ["नमस्ते दोस्तों", "आज हम"] and t.segments[0].duration == 7.5
+    assert t.source == "gemini" and usage == {"input_tokens": 1200, "output_tokens": 80, "videos": 1}
+    try:
+        G.transcribe("abcdefghijk", api_key="k", session=Sess(Resp(429, {"error": {"message": "Resource exhausted"}})))
+        assert False
+    except G.GeminiError as e:
+        assert e.quota
+
+
 def test_case_summary(tmp_path=None):
     res, _, _ = run_scan()
     c = cases.Contact("Asha", "asha@example.com", "+91 90000 00000", "City Decoded", "Posted on Instagram first", True)
@@ -141,6 +198,8 @@ if __name__ == "__main__":
     test_signals_off_and_no_ai()
     test_blocked_server_falls_back_to_ai()
     test_owner_blocked_and_exclusions_and_limit()
+    test_gemini_fallback_when_blocked()
+    test_gemini_quota_stops_and_parser()
     test_case_summary()
     if "--write-sample" in sys.argv:
         write_sample(res)

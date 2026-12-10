@@ -16,7 +16,9 @@ import anthropic
 import pandas as pd
 import streamlit as st
 
-from reupload_finder import cases, pipeline, ui
+from functools import partial
+
+from reupload_finder import cases, gemini, pipeline, ui
 from reupload_finder.ai import COPY_LABEL
 from reupload_finder.textsim import fmt_time
 from reupload_finder.youtube import YouTubeClient, YouTubeError, extract_video_id
@@ -38,7 +40,7 @@ def secret(name: str) -> str:
 
 
 for k in ("ANTHROPIC_API_KEY", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM",
-          "CASE_EMAIL_TO", "REUPLOAD_MODEL"):
+          "CASE_EMAIL_TO", "REUPLOAD_MODEL", "GEMINI_API_KEY", "GEMINI_MODEL"):
     if secret(k):
         os.environ[k] = secret(k)
 
@@ -74,9 +76,13 @@ def run_scan(url, opts) -> pipeline.ScanResult | None:
         st.warning("No Anthropic key: searching by title only, and no AI verdicts. Add ANTHROPIC_API_KEY for full scans.")
     bar = st.progress(0.0, text="Starting…")
     try:
-        deps = pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client)
+        gusage: dict = {}
+        gem = partial(gemini.transcribe, usage=gusage) if os.environ.get("GEMINI_API_KEY") else None
+        deps = pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client, gemini=gem)
         n = len(pipeline.STEPS)
         res = pipeline.scan(url, deps, opts, progress=lambda i, msg: bar.progress((i + 1) / n, text=msg + "…"))
+        if gusage:
+            res.stats.setdefault("gemini", {})["usage"] = gusage
         bar.empty()
         return res
     except YouTubeError as e:
@@ -269,24 +275,36 @@ if password_ok():
         tstat = res.stats.get("transcripts") or {}
         owner = tstat.get("owner", "ok" if res.transcript_source != "none" else "none")
         transcript_problem = False
+        gstat = res.stats.get("gemini") or {}
+        g_err = (gstat.get("errors") or [""])[0]
+        gem_note = ("" if os.environ.get("GEMINI_API_KEY") else
+                    " Add GEMINI_API_KEY in Secrets to let Gemini fetch transcripts instead.")
+        if g_err:
+            gem_note = f" Gemini couldn't step in either: {g_err}"
         if not demo and use["transcript"]:
             if owner == "blocked":
                 transcript_problem = True
                 st.warning("**YouTube is blocking transcript requests from this server**, so transcript matching "
-                           "couldn't run. Scores below use the thumbnail, title/details and the AI check. Running the "
-                           "tool from an office or home computer usually fixes this.")
+                           "couldn't run. Scores below use the thumbnail, title/details and the AI check." + gem_note)
             elif owner in ("none", "error"):
                 transcript_problem = True
                 st.warning("Your video has no captions we could read yet, so transcript matching was skipped. "
-                           "New uploads usually get captions within a day: try again tomorrow.")
-            elif tstat.get("tried"):
+                           "New uploads usually get captions within a day: try again tomorrow." + gem_note)
+            elif tstat.get("tried") or gstat.get("used"):
                 got, blocked = tstat.get("ok", 0), tstat.get("blocked", 0)
                 total = got + blocked + tstat.get("none", 0) + tstat.get("error", 0)
-                if blocked:
+                n_gem = sum(m.transcript_via == "gemini" for m in res.matches)
+                if gstat.get("used"):
+                    st.info(f"YouTube blocked this server's transcript requests, so **Gemini watched "
+                            f"{'your video and ' if gstat.get('owner') else ''}{n_gem} top "
+                            f"{'match' if n_gem == 1 else 'matches'}** to compare what's said. "
+                            f"Transcripts compared for {got} of {total} top matches.")
+                    transcript_problem = got < total / 2
+                elif blocked:
                     transcript_problem = got < total / 2
                     st.warning(f"Transcripts compared for **{got} of {total}** top matches. YouTube is blocking "
                                f"this server, so {blocked} rows rely on the thumbnail, title/details and the "
-                               "AI check. Running the tool from an office or home computer usually fixes this.")
+                               "AI check." + gem_note)
                 else:
                     st.caption(f"Transcripts compared for {got} of {total} top matches"
                                + (f" ({total - got} had no captions)." if total > got else "."))

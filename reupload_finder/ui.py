@@ -107,7 +107,7 @@ h1, h2, h3 {{ color: {INK}; letter-spacing: -0.01em; }}
 .rf-chip.type {{ background: #E8F4FF; color: #0062B0; }}
 .rf-when {{ font-size: 13.5px; color: #3D4A5C; margin-top: 4px; }} .rf-when b {{ color: {CORAL}; }}
 .rf-bars {{ display: grid; gap: 8px; margin: 14px 0 4px; }}
-.rf-bar {{ display: grid; grid-template-columns: 130px minmax(0,1fr) 92px; gap: 10px; align-items: center; font-size: 13.5px; color: #3D4A5C; }}
+.rf-bar {{ display: grid; grid-template-columns: 150px minmax(0,1fr) 92px; gap: 10px; align-items: center; font-size: 13.5px; color: #3D4A5C; }}
 .rf-bar i {{ height: 8px; border-radius: 9px; background: #EDF1F6; overflow: hidden; display: block; }}
 .rf-bar i span {{ display: block; height: 100%; border-radius: 9px; background: {BLUE}; }}
 .rf-bar em {{ font-style: normal; font-weight: 700; text-align: right; color: {INK}; }}
@@ -218,7 +218,8 @@ def match_block(m, first_platform: str, orig_duration: int, use: dict) -> str:
     if use.get("transcript", True):
         why_missing = {"blocked": "blocked by YouTube", "none": "no captions", "skipped": "not checked",
                        "error": "couldn't load"}.get(getattr(m, "transcript_status", ""), "not available")
-        bars += _bar("Transcript", t, why_missing)
+        label = "Transcript (Gemini)" if getattr(m, "transcript_via", "") == "gemini" else "Transcript"
+        bars += _bar(label, t, why_missing)
         if t is None and getattr(m, "ai_likelihood", None) is not None:
             bars += _bar("AI check", m.ai_likelihood)
     if use.get("thumbnail", True):
