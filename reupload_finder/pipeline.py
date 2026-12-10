@@ -107,6 +107,7 @@ class Deps:
     load_image: Callable[[str], object] = thumbs.load_image
     sleep: Callable[[float], None] = time.sleep
     gemini: Callable | None = None  # (video_id, max_seconds) -> Transcript; used only when YouTube blocks us
+    transcript_service: Callable | None = None  # ([ids]) -> {id: Transcript|None}; youtube-transcript.io
 
 
 def _get_tr(deps: Deps, vid: str) -> tuple[Transcript | None, str]:
@@ -187,6 +188,27 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         gem["used"] += 1
         return t
 
+    svc = {"used": 0, "owner": False, "errors": [], "off": deps.transcript_service is None, "cache": {}}
+
+    def via_service(ids: list[str]) -> dict:
+        """Ask youtube-transcript.io once for every id we don't have yet (it takes 50 per request)."""
+        ask = [i for i in ids if i not in svc["cache"]]
+        if ask and not svc["off"]:
+            try:
+                got = deps.transcript_service(ask) or {}
+            except Exception as e:  # ServiceError, network...
+                svc["errors"].append(str(e)[:200])
+                svc["off"] = svc["off"] or getattr(e, "fatal", False)
+                got = {}
+            for i in ask:
+                svc["cache"][i] = got.get(i)
+                svc["used"] += 1 if got.get(i) is not None else 0
+        return {i: svc["cache"].get(i) for i in ids}
+
+    if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
+        st = via_service([vid]).get(vid)
+        if st and st.segments:
+            tr, owner_status, svc["owner"] = st, OK, True
     if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
         cap = min(original.duration_s or opts.gemini_owner_max_s, opts.gemini_owner_max_s)
         gt = via_gemini(vid, cap)
@@ -252,6 +274,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
             return prelim(m) + (30 if any(w != "title" for w in m.found_via) else 0) + (15 if short else 0)
         order = sorted(keep, key=promise, reverse=True)
         blocked_streak = 0
+        top_ids = [m.id for m in order[: opts.transcript_top]]
         for m in order:
             if tried >= opts.transcript_top:
                 m.transcript_status = SKIPPED
@@ -265,6 +288,10 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
                 ct, status = _get_tr(deps, m.id)
                 blocked_streak = blocked_streak + 1 if status == BLOCKED else 0
             via = "youtube" if ct else ""
+            if status in (BLOCKED, ERROR):
+                st = via_service(top_ids).get(m.id)  # first time: one request for all top candidates
+                if st is not None:
+                    ct, status, via = st, (OK if st.segments else NONE), "service"
             if status in (BLOCKED, ERROR) and gem["used"] - gem["owner"] < opts.gemini_top:
                 dur = int(m.video.get("duration_s") or opts.gemini_candidate_max_s)
                 gt = via_gemini(m.id, min(dur, opts.gemini_candidate_max_s))
@@ -327,6 +354,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         stats={"queries": [q for q, _, _ in queries], "candidates_found": len(cands), "after_filter": len(keep),
                "transcripts_found": n_tr, "judged": judged, "excluded": n_excluded,
                "gemini": {"used": gem["used"], "owner": gem["owner"], "errors": gem["errors"][:3]},
+               "service": {"used": svc["used"], "owner": svc["owner"], "errors": svc["errors"][:3]},
                "transcripts": {"owner": owner_status, "tried": tried,
                                **counts, "limit": opts.transcript_top}, "quota_units": deps.yt.units, "ai_usage": usage},
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
