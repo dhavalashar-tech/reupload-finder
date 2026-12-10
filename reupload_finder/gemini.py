@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
 import requests
 
@@ -16,6 +17,9 @@ from .transcripts import Segment, Transcript
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+# Tried in order when the main model is overloaded (503) or rate-limited for a moment.
+BACKUP_MODELS = [m.strip() for m in os.environ.get("GEMINI_BACKUP_MODELS", "gemini-3.5-flash").split(",") if m.strip()]
+RETRY_WAITS = (4, 12)  # seconds to wait before retrying the same model
 
 PROMPT = """Transcribe everything that is said in this video, word for word, in the language that is spoken (do not translate).
 Return only JSON in this shape: {"language": "<ISO 639-1 code>", "segments": [{"start": <seconds from the start of the video, a number>, "text": "<words>"}]}
@@ -23,9 +27,10 @@ Start a new segment roughly every 5 to 15 seconds. If nobody speaks, return {"la
 
 
 class GeminiError(RuntimeError):
-    def __init__(self, msg: str, quota: bool = False):
+    def __init__(self, msg: str, quota: bool = False, busy: bool = False):
         super().__init__(msg)
         self.quota = quota
+        self.busy = busy  # temporary: overloaded or a server hiccup, worth retrying
 
 
 def _parse(text: str) -> dict:
@@ -46,7 +51,28 @@ def _parse(text: str) -> dict:
 
 def transcribe(video_id: str, api_key: str | None = None, max_seconds: int | None = None,
                session: requests.Session | None = None, model: str | None = None,
-               usage: dict | None = None) -> Transcript:
+               usage: dict | None = None, sleep=time.sleep) -> Transcript:
+    """Transcribe with retries: the same model again after short waits when it's busy, then backup models."""
+    models = [model or MODEL] + [m for m in BACKUP_MODELS if m != (model or MODEL)]
+    last: GeminiError | None = None
+    for mi, mdl in enumerate(models):
+        for attempt in range(len(RETRY_WAITS) + 1):
+            try:
+                return _transcribe_once(video_id, api_key, max_seconds, session, mdl, usage)
+            except GeminiError as e:
+                last = e
+                if not e.busy:
+                    if "not found" in str(e).lower() and mi + 1 < len(models):
+                        break  # unknown model name: go straight to the backup model
+                    raise
+                if attempt < len(RETRY_WAITS):
+                    sleep(RETRY_WAITS[attempt])
+    raise GeminiError(f"{last} (tried {', '.join(models)}; Gemini is busy, try again in a few minutes)",
+                      quota=bool(last and last.quota), busy=True)
+
+
+def _transcribe_once(video_id: str, api_key: str | None, max_seconds: int | None,
+                     session: requests.Session | None, model: str, usage: dict | None) -> Transcript:
     key = api_key or os.environ.get("GEMINI_API_KEY", "")
     if not key:
         raise GeminiError("GEMINI_API_KEY is not set.")
@@ -61,17 +87,19 @@ def transcribe(video_id: str, api_key: str | None = None, max_seconds: int | Non
         "generationConfig": {"responseMimeType": "application/json", "mediaResolution": "MEDIA_RESOLUTION_LOW",
                              "maxOutputTokens": 65536, "temperature": 0},
     }
-    resp = (session or requests).post(API.format(model=model or MODEL), json=body,
+    resp = (session or requests).post(API.format(model=model), json=body,
                                       headers={"x-goog-api-key": key}, timeout=600)
     if resp.status_code != 200:
         try:
             msg = resp.json()["error"]["message"]
         except Exception:
             msg = resp.text[:300]
-        quota = resp.status_code == 429 or "quota" in msg.lower() or "RESOURCE_EXHAUSTED" in msg
+        daily = "per day" in msg.lower() or "PerDay" in msg
+        quota = resp.status_code == 429 and daily or ("quota" in msg.lower() and daily)
+        busy = resp.status_code in (500, 502, 503, 504) or (resp.status_code == 429 and not daily)
         if resp.status_code in (401, 403) and "API key" in msg:
             msg = "The Gemini key was not accepted. Check GEMINI_API_KEY in Secrets."
-        raise GeminiError(f"Gemini error {resp.status_code}: {msg}", quota=quota)
+        raise GeminiError(f"Gemini error {resp.status_code}: {msg}", quota=quota, busy=busy)
     data = resp.json()
     if usage is not None:
         um = data.get("usageMetadata", {})
@@ -97,8 +125,10 @@ def transcribe(video_id: str, api_key: str | None = None, max_seconds: int | Non
     return Transcript(segs, out.get("language", ""), "gemini")
 
 
-def make_fallback(api_key: str | None = None, usage: dict | None = None, session: requests.Session | None = None):
+def make_fallback(api_key: str | None = None, usage: dict | None = None, session: requests.Session | None = None,
+                  sleep=time.sleep):
     """The (video_id, max_seconds) function the scan calls when YouTube blocks a transcript."""
     def fallback(video_id: str, max_seconds: int | None = None) -> Transcript:
-        return transcribe(video_id, api_key=api_key, max_seconds=max_seconds, session=session, usage=usage)
+        return transcribe(video_id, api_key=api_key, max_seconds=max_seconds, session=session, usage=usage,
+                          sleep=sleep)
     return fallback

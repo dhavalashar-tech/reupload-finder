@@ -159,11 +159,29 @@ def test_gemini_quota_stops_and_parser():
     s2 = Sess(Resp(200, {"candidates": [{"content": {"parts": [{"text": '{"language":"en","segments":[]}'}]}}]}))
     G.make_fallback("KEY123", usage={}, session=s2)("abcdefghijk", 900)
     assert s2.sent[2]["x-goog-api-key"] == "KEY123" and s2.sent[1]["contents"][0]["parts"][0]["videoMetadata"]["endOffset"] == "900s"
+    class Seq:  # answers in turn: busy, busy, ... then fine
+        def __init__(self, resps): self.resps, self.urls = list(resps), []
+        def post(self, url, json, headers, timeout):
+            self.urls.append(url.split("/models/")[1]); return self.resps.pop(0)
+
+    busy = Resp(503, {"error": {"message": "This model is currently experiencing high demand."}})
+    ok = Resp(200, {"candidates": [{"content": {"parts": [{"text": '{"language":"en","segments":[{"start":0,"text":"hi"}]}'}]}}]})
+    waits = []
+    sq = Seq([busy, busy, busy, ok])  # main model busy 3 times -> backup model answers
+    t = G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=waits.append)
+    assert t.segments[0].text == "hi" and waits == [4, 12] and sq.urls[-1].startswith(G.BACKUP_MODELS[0]), (sq.urls, waits)
+    sq = Seq([busy] * 6)
     try:
-        G.transcribe("abcdefghijk", api_key="k", session=Sess(Resp(429, {"error": {"message": "Resource exhausted"}})))
+        G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=lambda s: None)
         assert False
     except G.GeminiError as e:
-        assert e.quota
+        assert e.busy and "try again in a few minutes" in str(e) and len(sq.urls) == 6
+    try:
+        G.transcribe("abcdefghijk", api_key="k", session=Sess(Resp(429, {"error": {"message": "Quota exceeded for metric generate_content requests per day"}})),
+                     sleep=lambda s: None)
+        assert False
+    except G.GeminiError as e:
+        assert e.quota and not e.busy
 
 
 def test_case_summary(tmp_path=None):
