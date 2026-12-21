@@ -54,6 +54,8 @@ Candidate transcripts are read from public captions, which YouTube often blocks 
 - tells the owner why a transcript is missing: *blocked by YouTube*, *no captions*, or *not checked*;
 - uses Claude's overall **AI check** (copy likelihood from title, description, duration and channel) in place of the transcript score for those rows, and shows weak matches automatically so real copies aren't hidden.
 
+**Owner's captions (always works).** On the scan form, *Your video's transcript* takes a captions file from YouTube Studio (.srt, .vtt, .sbv) or pasted text. When given, the owner's transcript never has to be fetched, so transcript matching runs even when YouTube blocks the server and every backup is down.
+
 **youtube-transcript.io (first backup).** If `YT_TRANSCRIPT_IO_TOKEN` is set, blocked transcripts are fetched from youtube-transcript.io instead: one request for the owner's video, then one batched request (up to 50 ids) for the top candidates. A bad token or used-up credits switches it off for the rest of the scan. Rows filled this way are labelled *Transcript (backup)*.
 
 **Gemini fallback (second backup).** If `GEMINI_API_KEY` is set (get one at aistudio.google.com), then whenever YouTube blocks a transcript request, Gemini fetches the public video on Google's side and transcribes it: the owner's video (up to 3 hours) and the 5 most promising candidates (their first 15 minutes; short clips first). It watches at one frame every 5 seconds and low resolution to keep cost down, and stops for the rest of the scan if Gemini's quota runs out. If Gemini is busy (error 503) it waits and retries twice, then tries the backup model(s) in `GEMINI_BACKUP_MODELS` (default gemini-3.5-flash). Change the main model with `GEMINI_MODEL`. Rows transcribed this way are labelled *Transcript (Gemini)*.
@@ -81,6 +83,7 @@ Results show as a table (✓ Copy? · Thumbnail · Title & channel · Score · T
 
 - `reupload_finder/youtube.py` – Data API calls (videos, search, channels), quota counter, friendly errors.
 - `reupload_finder/transcripts.py` – caption tracks for any public video.
+- `reupload_finder/captions.py` – reads an owner's captions file or pasted transcript.
 - `reupload_finder/transcript_service.py` – youtube-transcript.io client (batched, tolerant parser).
 - `reupload_finder/gemini.py` – Gemini fallback that transcribes a public YouTube video by URL.
 - `reupload_finder/thumbs.py` – perceptual-hash thumbnail similarity, mirror- and letterbox-aware.

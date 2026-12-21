@@ -182,8 +182,9 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
             t = deps.gemini(video_id, seconds)
         except Exception as e:  # GeminiError, network...
             gem["errors"].append(str(e)[:200])
-            if getattr(e, "quota", False) or "API key" in str(e):
-                gem["off"] = True  # no point retrying this scan
+            if getattr(e, "quota", False) or getattr(e, "busy", False) or "API key" in str(e) \
+                    or "available to your key" in str(e):
+                gem["off"] = True  # every model is busy / no quota / bad key: don't make the user wait on each video
             return None
         gem["used"] += 1
         return t
@@ -206,9 +207,12 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         return {i: svc["cache"].get(i) for i in ids}
 
     if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
+        n_err = len(svc["errors"])
         st = via_service([vid]).get(vid)
         if st and st.segments:
             tr, owner_status, svc["owner"] = st, OK, True
+        elif not svc["off"] and len(svc["errors"]) == n_err:
+            svc["errors"].append("youtube-transcript.io had no transcript for your video.")
     if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
         cap = min(original.duration_s or opts.gemini_owner_max_s, opts.gemini_owner_max_s)
         gt = via_gemini(vid, cap)

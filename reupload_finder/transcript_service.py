@@ -132,7 +132,14 @@ def fetch_many(ids: list[str], token: str | None = None, session: requests.Sessi
             raise ServiceError("youtube-transcript.io: out of credits for this month.", fatal=True)
         if resp.status_code != 200:
             raise ServiceError(f"youtube-transcript.io error {resp.status_code}: {resp.text[:200]}")
-        items = _items_by_id(resp.json(), chunk)
+        try:
+            data = resp.json()
+        except ValueError:
+            raise ServiceError(f"youtube-transcript.io sent an answer we couldn't read: {resp.text[:150]}")
+        items = _items_by_id(data, chunk)
+        if not items and data:
+            # Answered, but in a layout we don't recognise: show a bit of it so the reader can be adjusted.
+            raise ServiceError(f"youtube-transcript.io answered in an unexpected format: {resp.text[:150]}")
         for i in chunk:
             result[i] = parse_item(items[i]) if i in items else None
     return result

@@ -16,7 +16,7 @@ import anthropic
 import pandas as pd
 import streamlit as st
 
-from reupload_finder import cases, gemini, pipeline, transcript_service, ui
+from reupload_finder import captions, cases, gemini, pipeline, transcript_service, ui
 from reupload_finder.ai import COPY_LABEL
 from reupload_finder.textsim import fmt_time
 from reupload_finder.youtube import YouTubeClient, YouTubeError, extract_video_id
@@ -59,7 +59,7 @@ def password_ok() -> bool:
     return False
 
 
-def run_scan(url, opts) -> pipeline.ScanResult | None:
+def run_scan(url, opts, owner_transcript=None) -> pipeline.ScanResult | None:
     yt_key = secret("YOUTUBE_API_KEY")
     if not yt_key:
         st.error("The app is missing its YouTube key. Add YOUTUBE_API_KEY in Secrets (see README).")
@@ -80,7 +80,7 @@ def run_scan(url, opts) -> pipeline.ScanResult | None:
         svc = transcript_service.make_service(tok) if tok else None
         deps = pipeline.Deps(yt=YouTubeClient(yt_key), ai_client=ai_client, gemini=gem, transcript_service=svc)
         n = len(pipeline.STEPS)
-        res = pipeline.scan(url, deps, opts, progress=lambda i, msg: bar.progress((i + 1) / n, text=msg + "…"))
+        res = pipeline.scan(url, deps, opts, owner_transcript=owner_transcript, progress=lambda i, msg: bar.progress((i + 1) / n, text=msg + "…"))
         if gusage:
             res.stats.setdefault("gemini", {})["usage"] = gusage
         bar.empty()
@@ -242,6 +242,12 @@ if password_ok():
         use_t = s1.checkbox("Match transcript", value=True)
         use_th = s2.checkbox("Match thumbnail", value=True)
         use_m = s3.checkbox("Match title and details", value=True)
+        with st.expander("Your video's transcript (optional, makes transcript matching always work)"):
+            st.caption("YouTube sometimes blocks this server from reading captions. Add your own and transcript "
+                       "matching works every time: YouTube Studio → Subtitles → your video → ⋮ → Download (.srt). "
+                       "Or paste the words below.")
+            cap_file = st.file_uploader("Captions file", type=["srt", "vtt", "sbv", "txt"])
+            cap_text = st.text_area("…or paste the transcript", height=100)
         with st.expander("Advanced"):
             langs = st.text_input("Also search in", value="Hindi and English")
             max_q = st.slider("Search queries (each costs 100 of your 10,000 daily YouTube units)", 2, 10, 6)
@@ -260,7 +266,14 @@ if password_ok():
                                         first_date=first_date.isoformat() if first_date else "",
                                         max_queries=max_q, search_languages=langs or "Hindi and English",
                                         exclude_channels=[x for x in skip.split(",") if x.strip()])
-            res = run_scan(url, opts)
+            own = None
+            if use_t and cap_file is not None:
+                own = captions.read_upload(cap_file.getvalue())
+                if own is None:
+                    st.warning("Couldn't read words from that captions file, so it was ignored.")
+            if use_t and own is None and cap_text.strip():
+                own = captions.parse(cap_text)
+            res = run_scan(url, opts, owner_transcript=own)
             if res:
                 ss.result, ss.demo, ss.decisions, ss.opened, ss.current = res.to_dict(), False, {}, set(), None
                 ss.use = {"transcript": use_t, "thumbnail": use_th, "metadata": use_m}
@@ -276,25 +289,29 @@ if password_ok():
         owner = tstat.get("owner", "ok" if res.transcript_source != "none" else "none")
         transcript_problem = False
         gstat, sstat = res.stats.get("gemini") or {}, res.stats.get("service") or {}
-        backups = [n for n, k in (("youtube-transcript.io", "YT_TRANSCRIPT_IO_TOKEN"), ("Gemini", "GEMINI_API_KEY"))
-                   if os.environ.get(k)]
-        errs = [e for e in ((sstat.get("errors") or [""])[0], (gstat.get("errors") or [""])[0]) if e]
-        if not backups:
-            backup_note = (" Add YT_TRANSCRIPT_IO_TOKEN or GEMINI_API_KEY in Secrets so transcripts can be "
-                           "fetched another way.")
-        elif errs:
-            backup_note = " The backups couldn't step in either: " + " | ".join(errs)
-        else:
-            backup_note = ""
+        def _backup_status(name, key, stat):
+            if not os.environ.get(key):
+                return f"{name}: not switched on ({key} is missing in Secrets)"
+            e = (stat.get("errors") or [""])[0]
+            return f"{name}: {e}" if e else ""
+
+        errs = [x for x in (_backup_status("youtube-transcript.io", "YT_TRANSCRIPT_IO_TOKEN", sstat),
+                            _backup_status("Gemini", "GEMINI_API_KEY", gstat)) if x]
+        backup_note = (" Backups: " + " · ".join(errs) + ".") if errs else ""
+        upload_tip = ("\n\n**Fix that always works:** download your video's captions from YouTube Studio "
+                      "(Subtitles → your video → ⋮ → Download .srt), add the file under *Your video's transcript* "
+                      "above, and scan again.")
         if not demo and use["transcript"]:
             if owner == "blocked":
                 transcript_problem = True
                 st.warning("**YouTube is blocking transcript requests from this server**, so transcript matching "
-                           "couldn't run. Scores below use the thumbnail, title/details and the AI check." + backup_note)
+                           "couldn't run. Scores below use the thumbnail, title/details and the AI check." + backup_note
+                           + upload_tip)
             elif owner in ("none", "error"):
                 transcript_problem = True
                 st.warning("Your video has no captions we could read yet, so transcript matching was skipped. "
-                           "New uploads usually get captions within a day: try again tomorrow." + backup_note)
+                           "New uploads usually get captions within a day: try again tomorrow." + backup_note
+                           + upload_tip)
             elif tstat.get("tried") or gstat.get("used") or sstat.get("used"):
                 got, blocked = tstat.get("ok", 0), tstat.get("blocked", 0)
                 total = got + blocked + tstat.get("none", 0) + tstat.get("error", 0)
@@ -310,7 +327,7 @@ if password_ok():
                                      f"{'match' if n_gem == 1 else 'matches'}")
                     st.info("YouTube blocked this server's transcript requests, so the backups stepped in: "
                             + "; ".join(parts) + f". Transcripts compared for **{got} of {total}** top matches."
-                            + (" " + errs[0] if errs else ""))
+                            + backup_note)
                     transcript_problem = got < total / 2
                 elif blocked:
                     transcript_problem = got < total / 2

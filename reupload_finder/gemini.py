@@ -17,9 +17,14 @@ from .transcripts import Segment, Transcript
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
-# Tried in order when the main model is overloaded (503) or rate-limited for a moment.
-BACKUP_MODELS = [m.strip() for m in os.environ.get("GEMINI_BACKUP_MODELS", "gemini-3.5-flash").split(",") if m.strip()]
-RETRY_WAITS = (4, 12)  # seconds to wait before retrying the same model
+# Tried in order when the main model is overloaded (503) or rate-limited for a moment. Each model has its own
+# capacity, so when one is busy another usually isn't (the Flash-Lite models are rarely overloaded). Names that
+# your account doesn't have are skipped. GEMINI_BACKUP_MODELS (comma-separated) is tried before this list.
+DEFAULT_BACKUPS = ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+                   "gemini-2.5-flash"]
+BACKUP_MODELS = list(dict.fromkeys(
+    [m.strip() for m in os.environ.get("GEMINI_BACKUP_MODELS", "").split(",") if m.strip()] + DEFAULT_BACKUPS))
+RETRY_WAITS = (5,)  # one short wait before retrying the same model, then move on to the next one
 
 PROMPT = """Transcribe everything that is said in this video, word for word, in the language that is spoken (do not translate).
 Return only JSON in this shape: {"language": "<ISO 639-1 code>", "segments": [{"start": <seconds from the start of the video, a number>, "text": "<words>"}]}
@@ -49,26 +54,43 @@ def _parse(text: str) -> dict:
     raise GeminiError("Gemini's transcript could not be read.")
 
 
+def _unknown_model(e: GeminiError) -> bool:
+    m = str(e).lower()
+    return "not found" in m or "not supported" in m or "error 404" in m or "is not available" in m
+
+
 def transcribe(video_id: str, api_key: str | None = None, max_seconds: int | None = None,
                session: requests.Session | None = None, model: str | None = None,
-               usage: dict | None = None, sleep=time.sleep) -> Transcript:
-    """Transcribe with retries: the same model again after short waits when it's busy, then backup models."""
-    models = [model or MODEL] + [m for m in BACKUP_MODELS if m != (model or MODEL)]
+               usage: dict | None = None, sleep=time.sleep, prefer: list | None = None) -> Transcript:
+    """Transcribe with retries: the same model once more after a short wait when it's busy, then the next model.
+
+    `prefer` is a one-item list shared across a scan: the model that last worked goes first next time.
+    """
+    first = model or MODEL
+    models = list(dict.fromkeys(([prefer[0]] if prefer else []) + [first] + BACKUP_MODELS))
     last: GeminiError | None = None
-    for mi, mdl in enumerate(models):
+    tried = []
+    for mdl in models:
+        tried.append(mdl)
         for attempt in range(len(RETRY_WAITS) + 1):
             try:
-                return _transcribe_once(video_id, api_key, max_seconds, session, mdl, usage)
+                t = _transcribe_once(video_id, api_key, max_seconds, session, mdl, usage)
+                if prefer is not None:
+                    prefer[:] = [mdl]
+                return t
             except GeminiError as e:
+                if _unknown_model(e):
+                    break  # this account doesn't have that model: next one
                 last = e
                 if not e.busy:
-                    if "not found" in str(e).lower() and mi + 1 < len(models):
-                        break  # unknown model name: go straight to the backup model
                     raise
                 if attempt < len(RETRY_WAITS):
                     sleep(RETRY_WAITS[attempt])
-    raise GeminiError(f"{last} (tried {', '.join(models)}; Gemini is busy, try again in a few minutes)",
-                      quota=bool(last and last.quota), busy=True)
+    if last is None:
+        raise GeminiError(f"None of these Gemini models are available to your key: {', '.join(tried)}. "
+                          "Set GEMINI_MODEL in Secrets to one listed at aistudio.google.com.")
+    raise GeminiError(f"{last} (tried {', '.join(tried)}; Gemini is busy, try again in a few minutes)",
+                      quota=bool(last.quota), busy=True)
 
 
 def _transcribe_once(video_id: str, api_key: str | None, max_seconds: int | None,
@@ -128,7 +150,9 @@ def _transcribe_once(video_id: str, api_key: str | None, max_seconds: int | None
 def make_fallback(api_key: str | None = None, usage: dict | None = None, session: requests.Session | None = None,
                   sleep=time.sleep):
     """The (video_id, max_seconds) function the scan calls when YouTube blocks a transcript."""
+    prefer: list = []
+
     def fallback(video_id: str, max_seconds: int | None = None) -> Transcript:
         return transcribe(video_id, api_key=api_key, max_seconds=max_seconds, session=session, usage=usage,
-                          sleep=sleep)
+                          sleep=sleep, prefer=prefer)
     return fallback
