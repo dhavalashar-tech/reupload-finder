@@ -21,9 +21,11 @@ def run_scan(**kw):
     deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=kw.pop("get_transcript", W.get_transcript),
                          load_image=W.load_image, sleep=SLEEPS.append, gemini=kw.pop("gemini", None),
                          transcript_service=kw.pop("service", None))
+    own = kw.pop("owner_transcript", None)
     opts = pipeline.ScanOptions(first_platform="Instagram", first_date="2026-10-10", **kw)
     steps = []
-    res = pipeline.scan("https://youtu.be/orig0000001", deps, opts, progress=lambda i, m: steps.append(i))
+    res = pipeline.scan("https://youtu.be/orig0000001", deps, opts, owner_transcript=own,
+                        progress=lambda i, m: steps.append(i))
     return res, steps, deps
 
 
@@ -168,15 +170,33 @@ def test_gemini_quota_stops_and_parser():
     busy = Resp(503, {"error": {"message": "This model is currently experiencing high demand."}})
     ok = Resp(200, {"candidates": [{"content": {"parts": [{"text": '{"language":"en","segments":[{"start":0,"text":"hi"}]}'}]}}]})
     waits = []
-    sq = Seq([busy, busy, busy, ok])  # main model busy 3 times -> backup model answers
+    sq = Seq([busy, busy, busy, ok])  # main busy twice, first backup busy once -> first backup answers
     t = G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=waits.append)
-    assert t.segments[0].text == "hi" and waits == [4, 12] and sq.urls[-1].startswith(G.BACKUP_MODELS[0]), (sq.urls, waits)
-    sq = Seq([busy] * 6)
+    assert t.segments[0].text == "hi" and waits == [5, 5] and sq.urls[-1].startswith(G.BACKUP_MODELS[0]), (sq.urls, waits)
+    n = 2 * (1 + len(G.BACKUP_MODELS))
+    sq = Seq([busy] * n)
     try:
         G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=lambda s: None)
         assert False
     except G.GeminiError as e:
-        assert e.busy and "try again in a few minutes" in str(e) and len(sq.urls) == 6
+        assert e.busy and "try again in a few minutes" in str(e) and len(sq.urls) == n
+    # models the key doesn't have are skipped at once; the one that worked goes first next time
+    gone = Resp(404, {"error": {"message": "models/x is not found for API version v1beta"}})
+    sq, prefer = Seq([busy, busy, gone, ok, ok]), []
+    G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=lambda s: None, prefer=prefer)
+    assert sq.urls[:3] == ["main:generateContent", "main:generateContent", G.BACKUP_MODELS[0] + ":generateContent"]
+    assert prefer == [G.BACKUP_MODELS[1]], prefer
+    G.transcribe("abcdefghijk", api_key="k", session=sq, model="main", sleep=lambda s: None, prefer=prefer)
+    assert sq.urls[-1] == G.BACKUP_MODELS[1] + ":generateContent"
+    # every model busy on the owner's video -> Gemini is switched off for the rest of the scan (no long waits)
+    calls = []
+
+    def all_busy(vid, seconds):
+        calls.append(vid)
+        raise G.GeminiError("Gemini error 503: high demand", busy=True)
+
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), gemini=all_busy)
+    assert len(calls) == 1 and res.stats["gemini"]["errors"], calls
     try:
         G.transcribe("abcdefghijk", api_key="k", session=Sess(Resp(429, {"error": {"message": "Quota exceeded for metric generate_content requests per day"}})),
                      sleep=lambda s: None)
@@ -254,6 +274,25 @@ def test_transcript_service_parsing_and_errors():
     assert len(n) == 1 and res.stats["service"]["errors"] == ["bad token"]
 
 
+def test_owner_captions_upload():
+    from reupload_finder import captions as C
+    srt = "1\n00:00:01,000 --> 00:00:04,500\nनमस्ते <i>दोस्तों</i>\n\n2\n00:00:04,500 --> 00:00:08,000\naaj hum baat karenge\n"
+    t = C.read_upload(srt.encode("utf-8-sig"))
+    assert [x.text for x in t.segments] == ["नमस्ते दोस्तों", "aaj hum baat karenge"] and t.segments[1].start == 4.5
+    vtt = ("WEBVTT\nKind: captions\n\n00:00:00.000 --> 00:00:02.000 align:start\nhello there\n\n"
+           "00:00:02.000 --> 00:00:03.000\nhello there\n\n01:00:02.250 --> 01:00:05.000\nlate line\n")
+    t = C.parse(vtt)
+    assert [x.text for x in t.segments] == ["hello there", "late line"] and t.segments[1].start == 3602.25
+    sbv = "0:00:01.000,0:00:03.000\nfirst\n\n0:00:03.000,0:00:05.000\nsecond\n"
+    assert [x.text for x in C.parse(sbv).segments] == ["first", "second"]
+    t = C.parse(" ".join(f"w{n}" for n in range(45)))
+    assert len(t.segments) == 3 and t.segments[1].start == 8.0 and C.parse("  ") is None
+    # an uploaded transcript is used for the owner even when YouTube blocks everything
+    own = W.TRANSCRIPTS["orig0000001"]
+    res, _, _ = run_scan(get_transcript=lambda vid: (None, "blocked"), owner_transcript=own)
+    assert res.stats["transcripts"]["owner"] == "ok"
+
+
 def test_case_summary(tmp_path=None):
     res, _, _ = run_scan()
     c = cases.Contact("Asha", "asha@example.com", "+91 90000 00000", "City Decoded", "Posted on Instagram first", True)
@@ -294,6 +333,7 @@ if __name__ == "__main__":
     test_gemini_quota_stops_and_parser()
     test_transcript_service_before_gemini()
     test_transcript_service_parsing_and_errors()
+    test_owner_captions_upload()
     test_case_summary()
     if "--write-sample" in sys.argv:
         write_sample(res)
