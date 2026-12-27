@@ -18,6 +18,7 @@ SLEEPS: list = []
 
 
 def run_scan(**kw):
+    pipeline._PAID.clear()  # each test starts with nothing paid for
     deps = pipeline.Deps(yt=W.fake_youtube(), ai_client=W.fake_claude(), get_transcript=kw.pop("get_transcript", W.get_transcript),
                          load_image=W.load_image, sleep=SLEEPS.append, gemini=kw.pop("gemini", None),
                          transcript_service=kw.pop("service", None))
@@ -48,7 +49,7 @@ def test_transcript_overlap_and_ranges():
 def test_full_scan():
     res, steps, deps = run_scan()
     ids = [m.id for m in res.matches]
-    assert steps == list(range(len(pipeline.STEPS)))
+    assert steps == sorted(steps) and set(steps) == set(range(len(pipeline.STEPS)))  # step 4 reports each video
     assert "ownchan0001" not in ids and "orig0000001" not in ids, "own channel and original are excluded"
     assert "unrelated01" not in ids, "unrelated title-only hits are filtered"
     by = {m.id: m for m in res.matches}

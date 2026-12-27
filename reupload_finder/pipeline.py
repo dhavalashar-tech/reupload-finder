@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, timezone
@@ -48,6 +49,9 @@ class ScanOptions:
     gemini_top: int = 5  # when YouTube blocks us, let Gemini transcribe up to this many candidates
     gemini_candidate_max_s: int = 900  # ...watching at most their first 15 minutes
     gemini_owner_max_s: int = 3 * 3600  # owner's video: up to 3 hours
+    youtube_wait_s: float = 20  # longest wait for one caption request
+    gemini_owner_wait_s: float = 300  # longest wait for Gemini on the owner's video
+    compare_wait_s: float = 180  # whole "Comparing transcripts" step; then carry on with what was found
 
 
 @dataclass
@@ -110,6 +114,33 @@ class Deps:
     transcript_service: Callable | None = None  # ([ids]) -> {id: Transcript|None}; youtube-transcript.io
 
 
+_PAID: dict[str, Transcript] = {}  # transcripts already paid for: a repeat scan must not spend credits again
+_PAID_MAX = 1000
+
+
+class _TooSlow(RuntimeError):
+    pass
+
+
+def _within(seconds: float, fn: Callable, *args):
+    """fn(*args), but give up waiting after `seconds`."""
+    box: dict = {}
+
+    def work():
+        try:
+            box["value"] = fn(*args)
+        except Exception as e:
+            box["error"] = e
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(max(0.0, seconds))
+    if "error" in box:
+        raise box["error"]
+    if "value" not in box:
+        raise _TooSlow("took too long, so it was skipped")
+    return box["value"]
+
+
 def _get_tr(deps: Deps, vid: str) -> tuple[Transcript | None, str]:
     r = deps.get_transcript(vid)
     if isinstance(r, tuple):
@@ -162,6 +193,12 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         for k in usage:
             usage[k] += u.get(k, 0)
 
+    def fetch(video_id: str, wait: float) -> tuple[Transcript | None, str]:
+        try:
+            return _within(wait, _get_tr, deps, video_id)
+        except _TooSlow:
+            return None, ERROR
+
     # 0. The original
     say(0, STEPS[0])
     vid = extract_video_id(video_url_or_id)
@@ -170,19 +207,19 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
     if owner_transcript is not None:
         tr, owner_status = owner_transcript, OK
     elif opts.use_transcript:
-        tr, owner_status = _get_tr(deps, vid)
+        tr, owner_status = fetch(vid, opts.youtube_wait_s)
     else:
         tr, owner_status = None, SKIPPED
     gem = {"used": 0, "owner": False, "errors": [], "off": deps.gemini is None}
 
-    def via_gemini(video_id: str, seconds: int) -> Transcript | None:
+    def via_gemini(video_id: str, seconds: int, wait: float) -> Transcript | None:
         if gem["off"]:
             return None
         try:
-            t = deps.gemini(video_id, seconds)
+            t = _within(wait, deps.gemini, video_id, seconds)
         except Exception as e:  # GeminiError, network...
             gem["errors"].append(str(e)[:200])
-            if getattr(e, "quota", False) or getattr(e, "busy", False) or "API key" in str(e) \
+            if isinstance(e, _TooSlow) or getattr(e, "quota", False) or getattr(e, "busy", False) or "API key" in str(e) \
                     or "available to your key" in str(e):
                 gem["off"] = True  # every model is busy / no quota / bad key: don't make the user wait on each video
             return None
@@ -193,6 +230,8 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
 
     def via_service(ids: list[str]) -> dict:
         """Ask youtube-transcript.io once for every id we don't have yet (it takes 50 per request)."""
+        if not svc["off"]:
+            svc["cache"].update({i: _PAID[i] for i in ids if i in _PAID and i not in svc["cache"]})
         ask = [i for i in ids if i not in svc["cache"]]
         if ask and not svc["off"]:
             try:
@@ -203,7 +242,11 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
                 got = {}
             for i in ask:
                 svc["cache"][i] = got.get(i)
-                svc["used"] += 1 if got.get(i) is not None else 0
+                if got.get(i) is not None:
+                    svc["used"] += 1
+                    if len(_PAID) >= _PAID_MAX:
+                        _PAID.pop(next(iter(_PAID)))
+                    _PAID[i] = got[i]
         return {i: svc["cache"].get(i) for i in ids}
 
     if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
@@ -215,7 +258,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
             svc["errors"].append("youtube-transcript.io had no transcript for your video.")
     if opts.use_transcript and tr is None and owner_status in (BLOCKED, ERROR):
         cap = min(original.duration_s or opts.gemini_owner_max_s, opts.gemini_owner_max_s)
-        gt = via_gemini(vid, cap)
+        gt = via_gemini(vid, cap, opts.gemini_owner_wait_s)
         if gt and gt.segments:
             tr, owner_status, gem["owner"] = gt, OK, True
     title_q = " ".join(textsim._clean_title(original.title).split()[:12]) or original.title
@@ -279,17 +322,20 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
         order = sorted(keep, key=promise, reverse=True)
         blocked_streak = 0
         top_ids = [m.id for m in order[: opts.transcript_top]]
-        for m in order:
-            if tried >= opts.transcript_top:
+        deadline = time.monotonic() + opts.compare_wait_s
+        for n, m in enumerate(order):
+            left = deadline - time.monotonic()
+            if n >= opts.transcript_top or left <= 0:
                 m.transcript_status = SKIPPED
                 continue
+            say(4, f"{STEPS[4]} ({n + 1} of {len(top_ids)})")
             if blocked_streak >= 2:
                 ct, status = None, BLOCKED  # YouTube is refusing this server: don't keep knocking
             else:
                 if tried and opts.transcript_delay:
                     deps.sleep(opts.transcript_delay)
                 tried += 1
-                ct, status = _get_tr(deps, m.id)
+                ct, status = fetch(m.id, min(opts.youtube_wait_s, left))
                 blocked_streak = blocked_streak + 1 if status == BLOCKED else 0
             via = "youtube" if ct else ""
             if status in (BLOCKED, ERROR):
@@ -298,7 +344,7 @@ def scan(video_url_or_id: str, deps: Deps, opts: ScanOptions | None = None,
                     ct, status, via = st, (OK if st.segments else NONE), "service"
             if status in (BLOCKED, ERROR) and gem["used"] - gem["owner"] < opts.gemini_top:
                 dur = int(m.video.get("duration_s") or opts.gemini_candidate_max_s)
-                gt = via_gemini(m.id, min(dur, opts.gemini_candidate_max_s))
+                gt = via_gemini(m.id, min(dur, opts.gemini_candidate_max_s), deadline - time.monotonic())
                 if gt is not None:
                     ct, status, via = gt, (OK if gt.segments else NONE), "gemini"
             m.transcript_status, m.transcript_via = status, via
